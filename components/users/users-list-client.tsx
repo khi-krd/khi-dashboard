@@ -51,7 +51,7 @@ import {
 } from "@/services/usersService"
 import type { UserRole } from "@/types/auth"
 
-const PAGE_SIZE = 15
+const PAGE_SIZE = 150
 const ROLES: UserRole[] = ["GUEST", "EMPLOYEE", "ADMIN", "SUPER_ADMIN"]
 
 const S = {

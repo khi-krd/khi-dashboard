@@ -136,7 +136,7 @@ function VideosListPaginationFooter() {
               <SelectValue />
             </SelectTrigger>
             <SelectContent dir="rtl">
-              {[10, 20, 50].map((size) => (
+              {[10, 20, 50, 150].map((size) => (
                 <SelectItem key={size} value={`${size}`}>
                   {formatCkbDigits(size)}
                 </SelectItem>

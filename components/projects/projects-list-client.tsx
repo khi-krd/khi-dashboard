@@ -115,7 +115,7 @@ function ProjectsListClientInner() {
 
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
-    pageSize: 50,
+    pageSize: 150,
   })
   const [sorting, setSorting] = useState<SortingState>([
     { id: "projectDate", desc: true },
