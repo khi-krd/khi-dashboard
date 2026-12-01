@@ -7,10 +7,17 @@ import type { Node as PMNode } from "@tiptap/pm/model"
 import { NodeSelection, PluginKey, Selection, type EditorState } from "@tiptap/pm/state"
 import {
   ArrowPathIcon,
+  ArrowsPointingOutIcon,
   ScissorsIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ChevronUpIcon,
   DocumentDuplicateIcon,
+  EyeSlashIcon,
+  LockClosedIcon,
   PhotoIcon,
   PlusIcon,
   TrashIcon,
@@ -50,8 +57,18 @@ import {
   CARD_HOVERS,
   CARD_LAYOUTS,
   equalColumnWidths,
+  freeBoxToString,
+  normalizeFreeItemAttrs,
   TEXT_BOX_STYLES,
 } from "@/lib/rich-page/schema"
+import {
+  alignFreeItem,
+  freeItemBox,
+  freeItemContext,
+  freeItemHasOwnBox,
+  resetFreeItemDevice,
+  type FreeDevice,
+} from "@/components/about/rich-page/free-items"
 import { cn } from "@/lib/utils"
 
 const S = NS.richPage
@@ -950,6 +967,141 @@ function TextBoxToolbarBody({ editor }: { editor: Editor }) {
           value={title}
           onChange={(e) => set({ title: e.target.value })}
         />
+      </div>
+    </div>
+  )
+}
+
+// ============================================================
+// Free item — lock, layer, hide, name, delete
+// ============================================================
+
+const freeMenuKey = new PluginKey("richPageFreeItem")
+
+export function FreeItemToolbar({ editor }: { editor: Editor }) {
+  return (
+    <BubbleMenu
+      editor={editor}
+      pluginKey={freeMenuKey}
+      appendTo={appendToBody}
+      options={inCanvas("top-start")}
+      className="z-[70]"
+      getReferencedVirtualElement={() => {
+        const ctx = freeItemContext(editor.state)
+        const dom = ctx ? (editor.view.nodeDOM(ctx.pos) as HTMLElement | null) : null
+        if (!dom) return null
+        return { getBoundingClientRect: () => dom.getBoundingClientRect(), getClientRects: () => dom.getClientRects() }
+      }}
+      shouldShow={({ editor: ed, state }) =>
+        ed.isEditable && !selectedImage(state) && !!freeItemContext(state)
+      }
+    >
+      <FreeItemToolbarBody editor={editor} />
+    </BubbleMenu>
+  )
+}
+
+function FreeItemToolbarBody({ editor }: { editor: Editor }) {
+  useEditorTick(editor)
+  const ctx = freeItemContext(editor.state)
+  useRepositionMenu(editor, freeMenuKey, ctx?.pos)
+  if (!ctx) return null
+  const a = normalizeFreeItemAttrs(ctx.node.attrs)
+  const dev: FreeDevice =
+    (editor.view.dom.closest("[data-device]") as HTMLElement | null)?.dataset.device === "tablet"
+      ? "t"
+      : (editor.view.dom.closest("[data-device]") as HTMLElement | null)?.dataset.device === "mobile"
+        ? "m"
+        : "d"
+  const box = freeItemBox(a, dev)
+  const hidden = new Set(a.hidden.split(/\s+/).filter(Boolean))
+  const set = (attrs: Record<string, unknown>) =>
+    editor.view.dispatch(
+      editor.view.state.tr.setNodeMarkup(ctx.pos, undefined, { ...ctx.node.attrs, ...attrs }),
+    )
+  const setBox = (b: Partial<typeof box>) => set({ [dev]: freeBoxToString({ ...box, ...b }) })
+  const align = (mode: "start" | "center" | "end" | "top" | "middle" | "bottom") =>
+    alignFreeItem(editor.view, ctx.pos, ctx.node, dev, mode)
+  const toggleHide = (d: string) => {
+    const next = new Set(hidden)
+    if (next.has(d)) next.delete(d)
+    else next.add(d)
+    set({ hidden: [...next].join(" ") })
+  }
+  const remove = () =>
+    confirmDelete(editor.view, S.deletes.freeItem, () => {
+      editor.view.dispatch(editor.state.tr.delete(ctx.pos, ctx.pos + ctx.node.nodeSize))
+      editor.view.focus()
+    })
+  return (
+    <div className={barClass} dir="rtl" data-rc-toolbar="free-item">
+      <div className={rowClass}>
+        <Btn label={S.free.layerUp} onClick={() => setBox({ z: Math.min(50, box.z + 1) })}>
+          <ChevronUpIcon className="size-4" />
+        </Btn>
+        <Btn label={S.free.layerDown} onClick={() => setBox({ z: Math.max(0, box.z - 1) })}>
+          <ChevronDownIcon className="size-4" />
+        </Btn>
+        <Btn label={S.free.bringFront} onClick={() => setBox({ z: 50 })}>
+          <ArrowUpIcon className="size-4" />
+        </Btn>
+        <Btn label={S.free.sendBack} onClick={() => setBox({ z: 0 })}>
+          <ArrowDownIcon className="size-4" />
+        </Btn>
+        <Sep />
+        {/* Align: horizontal trio then vertical trio (RTL-safe labels). */}
+        <Btn label={S.free.alignStart} onClick={() => align("start")}>
+          <ChevronLeftIcon className="size-4 rtl:-scale-x-100" />
+        </Btn>
+        <Btn label={S.free.alignCenter} onClick={() => align("center")}>
+          <ArrowsPointingOutIcon className="size-4" />
+        </Btn>
+        <Btn label={S.free.alignEnd} onClick={() => align("end")}>
+          <ChevronRightIcon className="size-4 rtl:-scale-x-100" />
+        </Btn>
+        <Btn label={S.free.alignTop} onClick={() => align("top")}>
+          <ArrowUpIcon className="size-4" />
+        </Btn>
+        <Btn label={S.free.alignMiddle} onClick={() => align("middle")}>
+          <ChevronUpIcon className="size-4 rotate-90" />
+        </Btn>
+        <Btn label={S.free.alignBottom} onClick={() => align("bottom")}>
+          <ArrowDownIcon className="size-4" />
+        </Btn>
+        {dev !== "d" && freeItemHasOwnBox(a, dev) && (
+          <Btn
+            label={S.free.resetDevice}
+            onClick={() => resetFreeItemDevice(editor.view, ctx.pos, ctx.node, dev)}
+          >
+            <ArrowPathIcon className="size-4" />
+          </Btn>
+        )}
+        <Sep />
+        <Btn label={a.lock ? S.free.unlock : S.free.lock} pressed={a.lock} onClick={() => set({ lock: !a.lock })}>
+          <LockClosedIcon className="size-4" />
+        </Btn>
+        {(["desktop", "tablet", "mobile"] as const).map((d) => (
+          <Btn
+            key={d}
+            label={`${S.free.hide} ${S.designer[d]}`}
+            pressed={hidden.has(d)}
+            onClick={() => toggleHide(d)}
+          >
+            <EyeSlashIcon className="size-4" />
+          </Btn>
+        ))}
+        <Sep />
+        <input
+          className={cn(inputClass, "w-28")}
+          placeholder={S.free.namePlaceholder}
+          aria-label={S.free.name}
+          value={a.name}
+          onChange={(e) => set({ name: e.target.value })}
+        />
+        <Sep />
+        <Btn label={S.free.remove} onClick={remove}>
+          <TrashIcon className="size-4" />
+        </Btn>
       </div>
     </div>
   )

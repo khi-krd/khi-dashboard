@@ -882,3 +882,83 @@
   border-radius: 0.3rem;
 }
 .rc-linkcard-btn:hover { background: var(--accent); }
+
+/* ---------- Free items ---------- */
+
+.rc-editor-frame .rc-sec[data-kind="free"] > .rc-sec-body {
+  outline: 1px dashed rgb(0 0 0 / 0.1);
+  outline-offset: -1px;
+  /* Faint grid so drag targets are visible; never saved, editor only. */
+  background-image:
+    linear-gradient(to right, rgb(0 0 0 / 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(0 0 0 / 0.05) 1px, transparent 1px);
+  background-size: 2rem 2rem;
+}
+/* Overlap warning pinned to the section's top edge (editor only). */
+.rc-free-warn {
+  position: absolute;
+  inset-block-start: 0.35rem;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  z-index: 40;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  background: var(--color-warning, #b45309);
+  color: #fff;
+  font-size: 0.68rem;
+  line-height: 1.4;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.rc-editor-frame .rc-free-item {
+  outline: 1px solid transparent;
+}
+.rc-editor-frame .rc-free-item:hover { outline-color: rgb(0 0 0 / 0.25); }
+.rc-editor-frame .rc-free-item:focus-within,
+.rc-editor-frame .rc-free-item.ProseMirror-selectednode { outline-color: var(--color-primary, #0f766e); }
+.rc-free-item-body { min-height: 1.5rem; }
+.rc-free-chrome {
+  position: absolute;
+  inset-block-start: -0.75rem;
+  inset-inline-end: -0.5rem;
+  display: none;
+  gap: 2px;
+  z-index: 3;
+}
+.rc-editor-frame .rc-free-item:hover .rc-free-chrome,
+.rc-editor-frame .rc-free-item:focus-within .rc-free-chrome { display: flex; }
+.rc-free-chrome button {
+  display: grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 4px;
+  background: var(--color-popover, #fff);
+  border: 1px solid rgb(0 0 0 / 0.15);
+  cursor: pointer;
+  font-size: 0.65rem;
+  line-height: 1;
+}
+.rc-free-chrome svg { width: 0.75rem; height: 0.75rem; }
+.rc-free-move { cursor: move !important; }
+.rc-free-resize { cursor: nwse-resize !important; }
+.rc-free-resize::before { content: "◢"; }
+.rc-free-rotate { cursor: crosshair !important; }
+.rc-free-locked .rc-free-chrome { display: none !important; }
+.rc-free-item[data-rc-name]::after {
+  content: attr(data-rc-name);
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: 0;
+  font-size: 0.55rem;
+  color: rgb(0 0 0 / 0.4);
+  pointer-events: none;
+}
+.rc-free-guide {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(to left, transparent calc(50% - 0.5px), rgb(14 116 144 / 0.5) 50%, transparent calc(50% + 0.5px));
+}
+.rc-free-guide[style*="--gx: -1"] { background: none; }

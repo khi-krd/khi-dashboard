@@ -14,6 +14,13 @@ import type { EditorView, NodeView } from "@tiptap/pm/view"
 
 import { NS } from "@/components/about/about-strings"
 import { confirmDelete } from "@/components/about/rich-page/delete"
+import {
+  currentDevice,
+  freeItemContext,
+  FreeItemView,
+  measureFreeFit,
+  nudgeFreeItem,
+} from "@/components/about/rich-page/free-items"
 import { ColumnsView, SectionInserts, SpacerView } from "@/components/about/rich-page/layout-blocks"
 import { cleanPastedHtml } from "@/components/about/rich-page/paste"
 import {
@@ -27,6 +34,7 @@ import {
   FREE_LAYOUTS,
   normalizeCardAttrs,
   normalizeCardGroupAttrs,
+  normalizeFreeItemAttrs,
   normalizeImageAttrs,
   normalizeSectionAttrs,
   normalizeTableAttrs,
@@ -43,15 +51,20 @@ import {
   RANGES,
   SECTION_BGS,
   SECTION_HIDES,
+  SECTION_KINDS,
   SECTION_PADS,
   SECTION_WIDTHS,
   sectionWrapperAttrs,
   Columns,
+  DEFAULT_FREE_ITEM,
+  freeBoxToString,
+  FreeItem,
   Spacer,
   VideoEmbed,
   type SectionAttrs,
   type SectionBg,
   type SectionHide,
+  type SectionKind,
   type SectionPad,
   type SectionWidth,
 } from "@/lib/rich-page/schema"
@@ -85,7 +98,8 @@ export function createRichPageEditorExtensions(hooks: RichPageEditorHooks): AnyE
       ext.name !== "pageSection" &&
       ext.name !== "table" &&
       ext.name !== "spacer" &&
-      ext.name !== "columns",
+      ext.name !== "columns" &&
+      ext.name !== "freeItem",
   )
   return [
     ...base,
@@ -135,6 +149,14 @@ export function createRichPageEditorExtensions(hooks: RichPageEditorHooks): AnyE
         return { ...this.parent?.(), resizable: true, View: RcTableView }
       },
     }),
+    FreeItem.extend({
+      addNodeView() {
+        return ({ node, view, getPos }) =>
+          new FreeItemView(node, view, getPos as () => number | undefined)
+      },
+    }),
+    FreeLayoutKeys,
+    FreeFit,
     SectionInserts,
     Placeholder.configure({
       includeChildren: true,
@@ -150,6 +172,77 @@ export function createRichPageEditorExtensions(hooks: RichPageEditorHooks): AnyE
     ConfirmBlockDelete,
   ]
 }
+
+// ============================================================
+// Free layout — arrow-key nudge, Ctrl/Cmd+D duplicate, auto-fit
+// ============================================================
+
+/** Arrow keys move a selected free item 1px (Shift = 10px). */
+const FreeLayoutKeys = Extension.create({
+  name: "freeLayoutKeys",
+
+  addKeyboardShortcuts() {
+    const nudge = (dx: number, dy: number) =>
+      ({ editor }: { editor: Editor }) => {
+        const ctx = freeItemContext(editor.state)
+        if (!ctx) return false
+        const a = normalizeFreeItemAttrs(ctx.node.attrs)
+        if (a.lock) return true
+        const dev = currentDevice(editor.view.dom)
+        nudgeFreeItem(editor.view, ctx.pos, ctx.node, dev, dx, dy)
+        return true
+      }
+    return {
+      ArrowLeft: nudge(-1, 0),
+      ArrowRight: nudge(1, 0),
+      ArrowUp: nudge(0, -1),
+      ArrowDown: nudge(0, 1),
+      "Shift-ArrowLeft": nudge(-10, 0),
+      "Shift-ArrowRight": nudge(10, 0),
+      "Shift-ArrowUp": nudge(0, -10),
+      "Shift-ArrowDown": nudge(0, 10),
+      "Mod-d": ({ editor }) => {
+        const ctx = freeItemContext(editor.state)
+        if (!ctx) return false
+        const copy = ctx.node.copy(ctx.node.content)
+        editor.view.dispatch(
+          editor.view.state.tr.insert(ctx.pos + ctx.node.nodeSize, copy),
+        )
+        return true
+      },
+    }
+  },
+})
+
+/**
+ * After every doc change, re-measure free sections for the visible device
+ * (rAF-debounced) so the stored aspect-ratio always fits the lowest item.
+ */
+const FreeFit = Extension.create({
+  name: "freeFit",
+
+  addProseMirrorPlugins() {
+    let scheduled = false
+    return [
+      new Plugin({
+        key: new PluginKey("richPageFreeFit"),
+        view: (view) => ({
+          update: () => {
+            if (scheduled) return
+            scheduled = true
+            requestAnimationFrame(() => {
+              scheduled = false
+              if (!view.isDestroyed && view.dom.isConnected) measureFreeFit(view)
+            })
+          },
+          destroy: () => {
+            scheduled = false
+          },
+        }),
+      }),
+    ]
+  },
+})
 
 // ============================================================
 // Deleting blocks — confirmed first, one undo step, Undo in the toast
@@ -1177,6 +1270,10 @@ const BG_LABEL: Record<SectionBg, string> = {
   gradient: SEC_S.bgGradient,
   image: SEC_S.bgImageOpt,
 }
+const KIND_LABEL: Record<SectionKind, string> = {
+  text: SEC_S.kindText,
+  free: SEC_S.kindFree,
+}
 const PAD_LABEL: Record<SectionPad, string> = {
   s: SEC_S.padS,
   m: SEC_S.padM,
@@ -1236,6 +1333,7 @@ class SectionView implements NodeView {
   private settings!: HTMLElement
   private label!: HTMLElement
   private hideButton!: HTMLButtonElement
+  private addItemButton!: HTMLButtonElement
 
   constructor(
     private node: PMNode,
@@ -1280,7 +1378,9 @@ class SectionView implements NodeView {
     grip.classList.add("rc-sec-grip")
     grip.addEventListener("pointerdown", (e) => this.startDrag(e))
     this.hideButton = this.chromeButton(ICONS.eyeOff, SEC_S.hideAll, () => this.toggleHideAll())
+    this.addItemButton = this.chromeButton(ICONS.plus, SEC_S.addItem, () => this.addFreeItem())
     bar.append(
+      this.addItemButton,
       grip,
       this.label,
       this.chromeButton(ICONS.up, SEC_S.moveUp, () => this.move(-1)),
@@ -1296,6 +1396,22 @@ class SectionView implements NodeView {
     this.settings.hidden = true
     this.buildSettings()
     this.chrome.append(bar, this.settings)
+  }
+
+  /** "+ item" on a free section: a fresh box appended to the section body. */
+  private addFreeItem() {
+    const pos = this.getPos()
+    if (pos == null) return
+    const schema = this.view.state.schema
+    const count = this.node.childCount
+    const box = { x: 4 + (count * 8) % 60, y: 4 + (count * 12) % 60, w: 40, r: 0, z: count + 1 }
+    const item = schema.nodes.freeItem.create(
+      { ...DEFAULT_FREE_ITEM, d: freeBoxToString(box) },
+      [schema.nodes.paragraph.create()],
+    )
+    const end = pos + this.node.nodeSize - 1 // inside .rc-sec-body
+    this.view.dispatch(this.view.state.tr.insert(end, item))
+    this.view.focus()
   }
 
   // ── Settings form (writes node attrs directly) ──────────────────────────
@@ -1400,6 +1516,7 @@ class SectionView implements NodeView {
       this.select(SEC_S.padTop, SECTION_PADS, PAD_LABEL, () => a().padTop, (v) => patch({ padTop: v })),
       this.select(SEC_S.padBot, SECTION_PADS, PAD_LABEL, () => a().padBot, (v) => patch({ padBot: v })),
       this.select(SEC_S.bg, SECTION_BGS, BG_LABEL, () => a().bg, (v) => patch({ bg: v })),
+      this.select(SEC_S.kind, SECTION_KINDS, KIND_LABEL, () => a().kind, (v) => patch({ kind: v })),
     )
 
     const bg = a().bg
@@ -1657,6 +1774,8 @@ class SectionView implements NodeView {
       ? `${SEC_S.hiddenBadge}: ${a.hide.map((h) => HIDE_LABEL[h]).join(", ")}`
       : ""
     this.dom.classList.toggle("rc-sec-hidden-mark", a.hide.length > 0)
+    this.addItemButton.hidden = a.kind !== "free"
+    if (a.kind === "free") this.label.textContent += ` · ${SEC_S.kindFree}`
     // Editor only (never serialized): the badge text for "hidden on this device".
     this.dom.setAttribute("data-rc-hidden-note", SEC_S.hiddenHere)
     const all = SECTION_HIDES.every((d) => a.hide.includes(d))

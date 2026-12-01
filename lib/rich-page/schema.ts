@@ -353,6 +353,14 @@ export type SectionAttrs = {
 	minH: number;
 	anchor: string;
 	hide: SectionHide[];
+	/**
+	 * Free sections only: body aspect-ratio (width / height) per device,
+	 * measured by the editor so absolutely placed items always fit. 0 = unset
+	 * (height collapses to padding until the editor measures it).
+	 */
+	freeAr: number;
+	freeArT: number;
+	freeArM: number;
 };
 
 export const DEFAULT_SECTION_ATTRS: SectionAttrs = {
@@ -369,6 +377,9 @@ export const DEFAULT_SECTION_ATTRS: SectionAttrs = {
 	minH: 0,
 	anchor: "",
 	hide: [],
+	freeAr: 0,
+	freeArT: 0,
+	freeArM: 0,
 };
 
 const COLOR_VALUE =
@@ -377,6 +388,12 @@ const ANCHOR_VALUE = /^[a-zA-Z][a-zA-Z0-9_-]{0,59}$/;
 
 const colorOrEmpty = (v: unknown) =>
 	typeof v === "string" && COLOR_VALUE.test(v.trim()) ? v.trim() : "";
+
+/** Aspect-ratio attr: 0 / missing / junk stays unset, else clamped. */
+const freeArValue = (v: unknown) => {
+	const n = typeof v === "number" ? v : Number.parseFloat(String(v));
+	return Number.isFinite(n) && n > 0 ? clampNumber(n, 0.3, 8, 0, 2) : 0;
+};
 
 export function normalizeSectionAttrs(
 	raw: Partial<Record<string, unknown>>,
@@ -403,6 +420,10 @@ export function normalizeSectionAttrs(
 				? raw.anchor.trim()
 				: "",
 		hide: [...new Set(hides)],
+		// 0 / missing stays unset; real values are clamped to a sane ratio.
+		freeAr: freeArValue(raw.freeAr),
+		freeArT: freeArValue(raw.freeArT),
+		freeArM: freeArValue(raw.freeArM),
 	};
 }
 
@@ -429,6 +450,9 @@ export function sectionStyle(a: SectionAttrs): string {
 			);
 	}
 	if (a.minH > 0) parts.push(`--minh: ${num(a.minH)}vh;`);
+	if (a.freeAr > 0) parts.push(`--far: ${num(a.freeAr)};`);
+	if (a.freeArT > 0) parts.push(`--fart: ${num(a.freeArT)};`);
+	if (a.freeArM > 0) parts.push(`--farm: ${num(a.freeArM)};`);
 	return parts.join(" ");
 }
 
@@ -454,6 +478,9 @@ export function sectionWrapperAttrs(a: SectionAttrs): Record<string, string> {
 		}
 	}
 	if (a.minH > 0) out["data-min-h"] = num(a.minH);
+	if (a.freeAr > 0) out["data-free-ar"] = num(a.freeAr);
+	if (a.freeArT > 0) out["data-free-art"] = num(a.freeArT);
+	if (a.freeArM > 0) out["data-free-arm"] = num(a.freeArM);
 	if (a.anchor) out.id = a.anchor;
 	if (a.hide.length) out["data-hide"] = a.hide.join(" ");
 	out.style = sectionStyle(a);
@@ -493,6 +520,9 @@ export const PageSection = Node.create({
 				bgOverlay: element.getAttribute("data-bg-overlay"),
 				bgOpacity: element.getAttribute("data-bg-opacity"),
 				minH: element.getAttribute("data-min-h"),
+				freeAr: element.getAttribute("data-free-ar"),
+				freeArT: element.getAttribute("data-free-art"),
+				freeArM: element.getAttribute("data-free-arm"),
 				anchor: element.getAttribute("id"),
 				hide: element.getAttribute("data-hide"),
 			});
@@ -952,6 +982,10 @@ declare module "@tiptap/core" {
 		textBox: {
 			insertTextBox: (attrs?: Partial<TextBoxAttrs>) => ReturnType;
 			setTextBox: (attrs: Partial<TextBoxAttrs>) => ReturnType;
+		};
+		freeItem: {
+			insertFreeItem: (attrs?: Partial<FreeItemAttrs>) => ReturnType;
+			setFreeItem: (attrs: Partial<FreeItemAttrs>) => ReturnType;
 		};
 	}
 }
@@ -1497,6 +1531,177 @@ export const CardText = Node.create({
 
 	renderHTML() {
 		return ["p", { class: "rc-card-text" }, 0];
+	},
+});
+
+// ============================================================
+// Free layout — <div class="rc-free-item" data-d="x y w r z" data-t data-m>
+// ============================================================
+
+/** A placed box: x/y/width in % of the section, rotation °, stacking z. */
+export type FreeBox = { x: number; y: number; w: number; r: number; z: number };
+
+export const FREE_BOX_DEFAULT: FreeBox = { x: 0, y: 0, w: 50, r: 0, z: 1 };
+const BOX_RE = /^-?\d{1,3}(?:\.\d{1,2})?$/;
+
+export function parseFreeBox(raw: unknown): FreeBox | null {
+	if (typeof raw !== "string") return null;
+	const t = raw.trim().split(/\s+/);
+	if (t.length !== 5 || !t.every((v) => BOX_RE.test(v))) return null;
+	const [x, y, w, r, z] = t.map(Number);
+	return {
+		x: Math.min(150, Math.max(-50, x)),
+		y: Math.min(400, Math.max(-50, y)),
+		w: Math.min(100, Math.max(5, w)),
+		r: Math.min(180, Math.max(-180, r)),
+		z: Math.min(50, Math.max(0, Math.round(z))),
+	};
+}
+
+export function freeBoxToString(b: FreeBox): string {
+	return `${num(b.x)} ${num(b.y)} ${num(b.w)} ${num(b.r)} ${num(b.z)}`;
+}
+
+export type FreeItemAttrs = {
+	/** Desktop box — always present. */
+	d: string;
+	/** Tablet box — absent = same as desktop. */
+	t: string;
+	/** Phone box — absent = automatic (full width, in flow order). */
+	m: string;
+	lock: boolean;
+	hidden: string; // space list of "desktop" | "tablet" | "mobile"
+	name: string;
+};
+
+export const DEFAULT_FREE_ITEM: FreeItemAttrs = {
+	d: freeBoxToString(FREE_BOX_DEFAULT),
+	t: "",
+	m: "",
+	lock: false,
+	hidden: "",
+	name: "",
+};
+
+const FREE_HIDES = ["desktop", "tablet", "mobile"] as const;
+
+export function normalizeFreeItemAttrs(
+	raw: Partial<Record<string, unknown>>,
+): FreeItemAttrs {
+	const d = parseFreeBox(raw.d) ?? FREE_BOX_DEFAULT;
+	const t = parseFreeBox(raw.t);
+	const m = parseFreeBox(raw.m);
+	const hidden =
+		typeof raw.hidden === "string"
+			? raw.hidden
+					.split(/\s+/)
+					.filter((v): v is (typeof FREE_HIDES)[number] =>
+						(FREE_HIDES as readonly string[]).includes(v),
+					)
+					.join(" ")
+			: "";
+	return {
+		d: freeBoxToString(d),
+		t: t ? freeBoxToString(t) : "",
+		m: m ? freeBoxToString(m) : "",
+		lock: raw.lock === true || raw.lock === "true",
+		hidden,
+		name: typeof raw.name === "string" ? raw.name.slice(0, 60) : "",
+	};
+}
+
+function freeBoxStyle(prefix: string, b: FreeBox): string {
+	return `--${prefix}x: ${num(b.x)}%; --${prefix}y: ${num(b.y)}%; --${prefix}w: ${num(b.w)}%; --${prefix}r: ${num(b.r)}deg; --${prefix}z: ${num(b.z)};`;
+}
+
+export function freeItemAttrs(
+	a: FreeItemAttrs,
+): Record<string, string> {
+	const d = parseFreeBox(a.d) ?? FREE_BOX_DEFAULT;
+	const out: Record<string, string> = {
+		class: "rc-free-item",
+		"data-d": freeBoxToString(d),
+		style: freeBoxStyle("d", d),
+	};
+	const t = parseFreeBox(a.t);
+	if (t) {
+		out["data-t"] = freeBoxToString(t);
+		out.style += " " + freeBoxStyle("t", t);
+	}
+	const m = parseFreeBox(a.m);
+	if (m) {
+		out["data-m"] = freeBoxToString(m);
+		out.style += " " + freeBoxStyle("m", m);
+	}
+	if (a.lock) out["data-lock"] = "true";
+	if (a.hidden) out["data-hide"] = a.hidden;
+	if (a.name) out["data-name"] = a.name;
+	return out;
+}
+
+export const FreeItem = Node.create({
+	name: "freeItem",
+	// Joins "block" so it can sit inside a section; only a free-kind section
+	// positions it — elsewhere it renders as a normal (full-width) block.
+	// "block+" (not rcLayout): columns never nest inside a placed box.
+	group: "block",
+	content: "block+",
+	isolating: true,
+	defining: true,
+	selectable: true,
+	draggable: false, // moved by its own drag handle (position = attr)
+
+	addAttributes() {
+		return Object.fromEntries(
+			Object.entries(DEFAULT_FREE_ITEM).map(([key, value]) => [
+				key,
+				attr(value),
+			]),
+		);
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "div.rc-free-item",
+				getAttrs: (element) => {
+					const el = element as HTMLElement;
+					return normalizeFreeItemAttrs({
+						d: el.getAttribute("data-d"),
+						t: el.getAttribute("data-t"),
+						m: el.getAttribute("data-m"),
+						lock: el.getAttribute("data-lock"),
+						hidden: el.getAttribute("data-hide"),
+						name: el.getAttribute("data-name"),
+					});
+				},
+			},
+		];
+	},
+
+	renderHTML({ node }) {
+		return [
+			"div",
+			freeItemAttrs(normalizeFreeItemAttrs(node.attrs)),
+			0,
+		];
+	},
+
+	addCommands() {
+		return {
+			insertFreeItem:
+				(attrs?: Partial<FreeItemAttrs>) =>
+				({ commands }) =>
+					commands.insertContent({
+						type: this.name,
+						attrs: { ...DEFAULT_FREE_ITEM, ...attrs },
+						content: [{ type: "paragraph" }],
+					}),
+			setFreeItem:
+				(attrs: Partial<FreeItemAttrs>) =>
+				({ commands }) =>
+					commands.updateAttributes(this.name, attrs),
+		};
 	},
 });
 
@@ -2262,6 +2467,7 @@ export function createRichPageExtensions(): AnyExtension[] {
 		PageButton,
 		ButtonGroupCommands,
 		TextBox,
+		FreeItem,
 	];
 }
 
@@ -2297,6 +2503,7 @@ export const RICH_PAGE_CLASSES = [
 	"rc-card-badge",
 	"rc-card-icon",
 	"rc-card-btn",
+	"rc-free-item",
 ] as const;
 
 export { mergeAttributes };

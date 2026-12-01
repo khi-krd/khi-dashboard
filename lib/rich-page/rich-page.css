@@ -1820,3 +1820,75 @@ a.rc-card-btn {
 }
 /* A card with its own button keeps the stretched link working under it. */
 .rc-card:has(> a.rc-card-btn) a.rc-card-btn { pointer-events: auto; }
+
+/* ---------- Free layout ---------- */
+
+.rc-sec[data-kind="free"] > .rc-sec-body {
+  position: relative;
+  /* The editor measures the lowest item edge and stores width/height as
+     --far/--fart/--farm (data-free-ar*). Unset → auto height. */
+  aspect-ratio: var(--far, auto);
+  min-height: 10rem;
+}
+/* Tablet falls back to the desktop ratio; mobile only uses its own —
+   uncustomised phones stack items statically and need natural height. */
+@container rc (min-width: 40rem) and (max-width: 63.999rem) {
+  .rc-sec[data-kind="free"] > .rc-sec-body {
+    aspect-ratio: var(--fart, var(--far, auto));
+  }
+}
+@container rc (max-width: 39.999rem) {
+  .rc-sec[data-kind="free"] > .rc-sec-body {
+    aspect-ratio: var(--farm, auto);
+  }
+}
+.rc-sec[data-kind="free"] .rc-free-item {
+  position: absolute;
+  inset-inline-start: var(--dx, 0%);
+  top: var(--dy, 0%);
+  width: var(--dw, 50%);
+  transform: rotate(var(--dr, 0deg));
+  z-index: var(--dz, 1);
+}
+/* Items inside a free section are atomic — their own margins don't fight
+   the placed box. */
+.rc-sec[data-kind="free"] .rc-free-item > :first-child { margin-block-start: 0; }
+.rc-sec[data-kind="free"] .rc-free-item > :last-child { margin-block-end: 0; }
+
+@container rc (min-width: 40rem) and (max-width: 63.999rem) {
+  .rc-sec[data-kind="free"] .rc-free-item[data-t] {
+    inset-inline-start: var(--tx);
+    top: var(--ty);
+    width: var(--tw);
+    transform: rotate(var(--tr));
+    z-index: var(--tz);
+  }
+  .rc-free-item[data-hide~="tablet"] { display: none !important; }
+}
+@container rc (max-width: 39.999rem) {
+  .rc-sec[data-kind="free"] .rc-free-item[data-m] {
+    inset-inline-start: var(--mx);
+    top: var(--my);
+    width: var(--mw);
+    transform: rotate(var(--mr));
+    z-index: var(--mz);
+  }
+  /* No phone box stored → stack automatically, in document order. */
+  .rc-sec[data-kind="free"] .rc-free-item:not([data-m]) {
+    position: static;
+    inset: auto;
+    width: auto;
+    transform: none;
+    z-index: auto;
+    margin-block-end: 1rem;
+  }
+  .rc-free-item[data-hide~="mobile"] { display: none !important; }
+}
+@container rc (min-width: 64rem) {
+  .rc-free-item[data-hide~="desktop"] { display: none !important; }
+}
+/* Outside a free section a free item is an ordinary block. */
+.rc-sec[data-kind="text"] .rc-free-item,
+.rc-doc > .rc-free-item {
+  position: static;
+}
