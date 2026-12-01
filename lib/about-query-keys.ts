@@ -13,6 +13,7 @@ export const aboutKeys = {
   team: () => [...aboutKeys.all, "team"] as const,
   partners: () => [...aboutKeys.all, "partners"] as const,
   versions: (id: number) => [...aboutKeys.detail(id), "rich-versions"] as const,
+  draft: (id: number) => [...aboutKeys.detail(id), "rich-draft"] as const,
   version: (id: number, versionId: number | null) =>
     [...aboutKeys.detail(id), "rich-versions", versionId] as const,
 }

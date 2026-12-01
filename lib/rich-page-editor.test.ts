@@ -13,6 +13,7 @@ import { createRichPageExtensions, IMAGE_LAYOUTS } from "@/lib/rich-page/schema"
 const hooks: RichPageEditorHooks = {
   uploadImage: async () => ({ src: "https://cdn.test/x.jpg" }),
   pickCardImage: () => {},
+  pickMedia: () => {},
   openLinkDialog: () => {},
 }
 /** The About designer's editor (node views, placeholder, paste, keys). */

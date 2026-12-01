@@ -3,6 +3,7 @@
 import { useState } from "react"
 import type { Editor } from "@tiptap/react"
 import {
+  ArrowsUpDownIcon,
   ArrowUturnLeftIcon,
   ArrowUturnRightIcon,
   Bars3BottomLeftIcon,
@@ -11,6 +12,7 @@ import {
   Bars4Icon,
   BoldIcon,
   ChatBubbleBottomCenterTextIcon,
+  CursorArrowRaysIcon,
   FilmIcon,
   ItalicIcon,
   LinkIcon,
@@ -25,6 +27,8 @@ import {
 
 import { NS } from "@/components/about/about-strings"
 import { Btn, useEditorTick } from "@/components/about/rich-page/floating-toolbars"
+import { insertColumns, insertSpacer } from "@/components/about/rich-page/layout-blocks"
+import { RichTableMenu } from "@/components/about/rich-page/table-menu"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -40,6 +44,14 @@ import { isSafeHref, parseVideoUrl } from "@/lib/rich-page/schema"
 const S = NS.richPage
 
 const Sep = () => <span className="bg-border mx-1 h-5 w-px shrink-0" aria-hidden />
+
+const COLUMN_PRESETS = [
+  { id: "2", label: S.layout.cols2, widths: [50, 50] },
+  { id: "12", label: S.layout.cols12, widths: [33.3, 66.7] },
+  { id: "21", label: S.layout.cols21, widths: [66.7, 33.3] },
+  { id: "3", label: S.layout.cols3, widths: [33.3, 33.3, 33.4] },
+  { id: "4", label: S.layout.cols4, widths: [25, 25, 25, 25] },
+]
 
 export function MainToolbar({
   editor,
@@ -139,9 +151,36 @@ export function MainToolbar({
         <FilmIcon className="size-4" />
         <span className="ms-1">{S.toolbar.videoShort}</span>
       </Btn>
+      <RichTableMenu editor={editor} />
+      <Btn wide label={S.buttons.insert} disabled={inCards} onClick={() => chain().insertButtonGroup().run()}>
+        <CursorArrowRaysIcon className="size-4" />
+        <span className="ms-1">{S.buttons.insert}</span>
+      </Btn>
       <Btn wide label={S.toolbar.cards} disabled={inCards} onClick={() => chain().insertCardGroup().run()}>
         <RectangleGroupIcon className="size-4" />
         <span className="ms-1">{S.toolbar.cards}</span>
+      </Btn>
+      <select
+        aria-label={S.layout.insertColumns}
+        title={S.layout.insertColumns}
+        disabled={inCards}
+        value=""
+        onChange={(e) => {
+          const preset = COLUMN_PRESETS.find((p) => p.id === e.target.value)
+          if (preset) insertColumns(editor, preset.widths.length, preset.widths)
+        }}
+        className="border-input bg-background h-7 rounded-md border px-2 text-xs"
+      >
+        <option value="">{S.layout.columns}…</option>
+        {COLUMN_PRESETS.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.label}
+          </option>
+        ))}
+      </select>
+      <Btn wide label={S.layout.insertSpacer} disabled={inCards} onClick={() => insertSpacer(editor)}>
+        <ArrowsUpDownIcon className="size-4" />
+        <span className="ms-1">{S.layout.spacer}</span>
       </Btn>
       <Sep />
       <Btn label={S.toolbar.clear} onClick={() => chain().unsetAllMarks().unsetTextAlign().run()}>
@@ -177,20 +216,74 @@ export function LinkDialog({
   )
 }
 
+type LinkType = "url" | "anchor" | "email" | "phone" | "whatsapp"
+
+const LINK_TYPES: LinkType[] = ["url", "anchor", "email", "phone", "whatsapp"]
+
+function detectLinkType(href: string): { type: LinkType; value: string; msg: string } {
+  if (href.startsWith("#")) return { type: "anchor", value: href.slice(1), msg: "" }
+  if (href.startsWith("mailto:")) return { type: "email", value: href.slice(7), msg: "" }
+  if (href.startsWith("tel:")) return { type: "phone", value: href.slice(4), msg: "" }
+  const wa = /^https?:\/\/wa\.me\/(\d+)(?:\?text=(.*))?$/.exec(href)
+  if (wa) {
+    return { type: "whatsapp", value: wa[1], msg: wa[2] ? decodeURIComponent(wa[2]) : "" }
+  }
+  return { type: "url", value: href, msg: "" }
+}
+
 function LinkForm({ editor, onDone }: { editor: Editor; onDone: () => void }) {
-  const [href, setHref] = useState(() => (editor.getAttributes("link").href as string | undefined) ?? "")
-  const [newTab, setNewTab] = useState(() => editor.getAttributes("link").target === "_blank")
+  const attrs = editor.getAttributes("link")
+  const detected = detectLinkType((attrs.href as string | undefined) ?? "")
+  const [type, setType] = useState<LinkType>(detected.type)
+  const [value, setValue] = useState(detected.value)
+  const [waMsg, setWaMsg] = useState(detected.msg)
+  const [title, setTitle] = useState((attrs.title as string | undefined) ?? "")
+  const [newTab, setNewTab] = useState(attrs.target === "_blank")
+  const [nofollow, setNofollow] = useState(attrs.nofollow === true)
   const [error, setError] = useState(false)
 
+  // Section anchors of this page, for the anchor picker.
+  const [anchors] = useState<string[]>(() => {
+    const list: string[] = []
+    editor.state.doc.descendants((n) => {
+      if (n.type.name === "pageSection" && typeof n.attrs.anchor === "string" && n.attrs.anchor) {
+        list.push(n.attrs.anchor)
+      }
+      return true
+    })
+    return list
+  })
+
+  const build = (): string => {
+    const v = value.trim()
+    switch (type) {
+      case "anchor":
+        return v ? `#${v.replace(/^#/, "")}` : ""
+      case "email":
+        return v ? `mailto:${v}` : ""
+      case "phone":
+        return v ? `tel:${v.replace(/[^\d+]/g, "")}` : ""
+      case "whatsapp": {
+        const num = v.replace(/\D/g, "")
+        if (!num) return ""
+        const msg = waMsg.trim()
+        return `https://wa.me/${num}${msg ? `?text=${encodeURIComponent(msg)}` : ""}`
+      }
+      default: {
+        let url = v
+        if (url && !/^(?:[a-z]+:|\/|#)/i.test(url)) url = `https://${url}`
+        return url
+      }
+    }
+  }
+
   const apply = () => {
-    let url = href.trim()
+    const url = build()
     if (!url) {
       editor.chain().focus().extendMarkRange("link").unsetLink().run()
       onDone()
       return
     }
-    // "khi.krd" → "https://khi.krd"; paths, anchors and schemes stay as typed.
-    if (!/^(?:[a-z]+:|\/|#)/i.test(url)) url = `https://${url}`
     if (!isSafeHref(url)) {
       setError(true)
       return
@@ -200,6 +293,10 @@ function LinkForm({ editor, onDone }: { editor: Editor; onDone: () => void }) {
       .focus()
       .extendMarkRange("link")
       .setLink({ href: url, target: newTab ? "_blank" : null })
+      .updateAttributes("link", {
+        title: title.trim() || null,
+        nofollow: nofollow || null,
+      })
       .run()
     onDone()
   }
@@ -213,24 +310,78 @@ function LinkForm({ editor, onDone }: { editor: Editor; onDone: () => void }) {
       }}
     >
       <div className="space-y-1.5">
-        <Label htmlFor="rc-link-url">{S.link.url}</Label>
-        <Input
-          id="rc-link-url"
-          dir="ltr"
-          autoFocus
-          value={href}
-          placeholder={S.link.urlPlaceholder}
-          aria-invalid={error || undefined}
+        <Label htmlFor="rc-link-type">{S.link.type}</Label>
+        <select
+          id="rc-link-type"
+          value={type}
           onChange={(e) => {
-            setHref(e.target.value)
+            setType(e.target.value as LinkType)
             setError(false)
           }}
-        />
+          className="border-input bg-background h-8 w-full rounded-md border px-2 text-sm"
+        >
+          {LINK_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {S.link.typeLabels[t]}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="rc-link-url">{S.link.valueLabels[type]}</Label>
+        {type === "anchor" && anchors.length ? (
+          <select
+            id="rc-link-url"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            className="border-input bg-background h-8 w-full rounded-md border px-2 text-sm"
+            dir="ltr"
+          >
+            <option value="">—</option>
+            {anchors.map((a) => (
+              <option key={a} value={a}>
+                #{a}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <Input
+            id="rc-link-url"
+            dir="ltr"
+            autoFocus
+            value={value}
+            placeholder={S.link.valuePlaceholders[type]}
+            aria-invalid={error || undefined}
+            onChange={(e) => {
+              setValue(e.target.value)
+              setError(false)
+            }}
+          />
+        )}
         {error ? <p className="text-destructive text-xs">{S.link.invalid}</p> : null}
+      </div>
+      {type === "whatsapp" ? (
+        <div className="space-y-1.5">
+          <Label htmlFor="rc-link-wamsg">{S.link.waMsg}</Label>
+          <Input id="rc-link-wamsg" value={waMsg} onChange={(e) => setWaMsg(e.target.value)} />
+        </div>
+      ) : null}
+      <div className="space-y-1.5">
+        <Label htmlFor="rc-link-title">{S.link.title}</Label>
+        <Input
+          id="rc-link-title"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder={S.link.titlePlaceholder}
+        />
       </div>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={newTab} onChange={(e) => setNewTab(e.target.checked)} />
         {S.link.newTab}
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={nofollow} onChange={(e) => setNofollow(e.target.checked)} />
+        {S.link.nofollow}
       </label>
       <DialogFooter className="gap-2">
         {editor.isActive("link") ? (

@@ -14,36 +14,39 @@ import {
   RichPagePreview,
   type RichLang,
 } from "@/components/about/rich-page/frame"
+import { formatServerTime } from "@/components/about/rich-page/server-time"
 import { Button } from "@/components/ui/button"
 import {
   useAboutRichVersion,
   useAboutRichVersions,
   useRestoreAboutRichVersion,
 } from "@/hooks/useAbout"
-import { formatStandardDateTime } from "@/lib/intl-ckb"
 import { toastApiError } from "@/lib/toast"
 import { cn } from "@/lib/utils"
-import type { AboutDto, AboutRichVersionKind } from "@/types/about"
+import type { AboutRichDraft, AboutRichVersionKind } from "@/types/about"
 
 const S = NS.richPage.versions
 
-
-/** Backend "yyyy-MM-dd HH:mm:ss" → DD/MM/YYYY HH:mm (dashboard's standard). */
-function versionTime(value: string | null | undefined): string {
-  const d = value ? new Date(value.replace(" ", "T")) : null
-  return d && !Number.isNaN(d.getTime()) ? formatStandardDateTime(d) : "—"
-}
+const versionTime = formatServerTime
 
 const KIND_STYLE: Record<AboutRichVersionKind, string> = {
   SAVE: "border-sky-500/40 text-sky-700 dark:text-sky-400",
+  AUTOSAVE: "text-muted-foreground",
   PUBLISH: "border-emerald-500/40 text-emerald-700 dark:text-emerald-400",
+  UNPUBLISH: "border-rose-500/40 text-rose-700 dark:text-rose-400",
   RESTORE: "border-amber-500/40 text-amber-700 dark:text-amber-400",
+  DISCARD: "border-dashed text-muted-foreground",
+  BASELINE: "border-violet-500/40 text-violet-700 dark:text-violet-400",
 }
 
 const KIND_LABEL: Record<AboutRichVersionKind, string> = {
   SAVE: S.kindSave,
+  AUTOSAVE: S.kindAutosave,
   PUBLISH: S.kindPublish,
+  UNPUBLISH: S.kindUnpublish,
   RESTORE: S.kindRestore,
+  DISCARD: S.kindDiscard,
+  BASELINE: S.kindBaseline,
 }
 
 /**
@@ -51,39 +54,47 @@ const KIND_LABEL: Record<AboutRichVersionKind, string> = {
  *
  * Lists every snapshot the backend recorded (append-only). Selecting one
  * previews that exact document; "بەراورد" puts it next to the current draft;
- * restore writes it back to the page and records a new RESTORE version.
+ * restore copies it into the draft (the website changes only on publish) and
+ * records a new RESTORE version.
  */
 export function VersionsPanel({
-  about,
+  aboutId,
   lang,
   currentHtml,
+  beforeRestore,
   onClose,
   onRestored,
 }: {
-  about: AboutDto
+  aboutId: number
   lang: RichLang
   currentHtml: string
+  /** Saves pending edits first so the replaced draft is in the history; false = stop. */
+  beforeRestore: () => Promise<boolean>
   onClose: () => void
-  /** Called with the post-restore DTO so the designers re-seed their editors. */
-  onRestored: (dto: AboutDto) => void
+  /** Called with the new draft so the designer re-seeds its editors. */
+  onRestored: (draft: AboutRichDraft) => void
 }) {
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [compare, setCompare] = useState(false)
-  const versions = useAboutRichVersions(about.id ?? 0)
-  const selected = useAboutRichVersion(about.id ?? 0, selectedId)
-  const restoreMut = useRestoreAboutRichVersion(about.id ?? 0)
+  const versions = useAboutRichVersions(aboutId)
+  const selected = useAboutRichVersion(aboutId, selectedId)
+  const restoreMut = useRestoreAboutRichVersion(aboutId)
 
   const selectedBody =
     (lang === "ckb"
       ? selected.data?.richBodyCkb
       : selected.data?.richBodyKmr) ?? ""
 
-  const restore = () => {
+  const restore = async () => {
     if (!selectedId || !window.confirm(S.restoreConfirm)) return
+    if (!(await beforeRestore())) {
+      toast.error(NS.richPage.designer.saveFailed)
+      return
+    }
     restoreMut.mutate(selectedId, {
-      onSuccess: (dto) => {
+      onSuccess: (draft) => {
         toast(S.restored)
-        onRestored(dto)
+        onRestored(draft)
       },
       onError: (err) => toastApiError(err, S.restoreFailed),
     })
@@ -183,7 +194,7 @@ export function VersionsPanel({
                 size="sm"
                 className="ms-auto"
                 disabled={restoreMut.isPending || !selected.data}
-                onClick={restore}
+                onClick={() => void restore()}
               >
                 <ArrowPathIcon className="size-4" />
                 {restoreMut.isPending ? "…" : S.restore}

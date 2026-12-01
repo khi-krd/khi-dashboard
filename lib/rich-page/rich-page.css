@@ -426,6 +426,52 @@
 	margin-block: 1.6em;
 }
 
+/* ---- Columns: 2–4 side by side, widths from --cols (one fr per column,
+   rebuilt from data-widths). Tablet: four become two rows of two. Mobile:
+   they stack, optionally last-first (data-stack="reverse"). -------------- */
+.rc-cols {
+	--cols: 1fr 1fr;
+	--rc-col-gap: 2.5rem;
+	clear: both;
+	display: grid;
+	grid-template-columns: var(--cols);
+	gap: 1.5rem var(--rc-col-gap);
+	align-items: start;
+}
+.rc-col {
+	/* Wrapped images stay inside their column. */
+	display: flow-root;
+	min-inline-size: 0;
+}
+.rc-col > * {
+	margin-block: 0;
+}
+.rc-col > * + * {
+	margin-block-start: 1.1em;
+}
+.rc-viewport .rc-col > :first-child:is(h2, h3) {
+	margin-block-start: 0;
+}
+/* Cards in a column use the column's width instead of the wide track. */
+.rc-col .rc-cards {
+	inline-size: auto;
+	margin-inline: 0;
+}
+
+/* ---- Spacer: exactly --h between the blocks around it ------------------- */
+.rc-spacer {
+	display: block;
+	clear: both;
+	block-size: var(--h, 3rem);
+}
+.rc-doc .rc-spacer,
+.rc-viewport .rc-doc .rc-spacer + * {
+	margin-block-start: 0;
+}
+.rc-viewport .rc-doc :has(+ .rc-spacer) {
+	margin-block-end: 0;
+}
+
 /* ---- Cards -------------------------------------------------------------- */
 .rc-cards {
 	--cols: 3;
@@ -588,6 +634,12 @@
 	.rc-cards:is([data-columns="3"], [data-columns="4"]) {
 		--cols: 2;
 	}
+	.rc-cols {
+		--rc-col-gap: 1.5rem;
+	}
+	.rc-cols:has(> .rc-col:nth-child(4)) {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
 }
 
 /* ---- Mobile ------------------------------------------------------------- */
@@ -599,6 +651,17 @@
 	}
 	.rc-cards[data-image="side"] .rc-card-media {
 		flex-basis: 34%;
+	}
+
+	/* Columns stack in reading order — or last-first. */
+	.rc-cols {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 1.5rem;
+	}
+	.rc-cols[data-stack="reverse"] {
+		flex-direction: column-reverse;
 	}
 
 	/* Wrapped images go full width above the text they were next to. */
@@ -637,4 +700,272 @@
 		text-shadow: none;
 	}
 	/* …or kept in place, scaled with the paragraph ("keep"). */
+}
+
+/* ---- Tables ---------------------------------------------------------------
+   <figure class="rc-table" data-style|data-align|data-width|data-wrap|
+   data-mobile|data-sticky><table><thead?><tbody>…</tbody></table><figcaption>
+   -------------------------------------------------------------------------- */
+.rc-table {
+	--rt-w: 100%;
+	inline-size: var(--rt-w);
+	max-inline-size: 100%;
+	position: relative;
+}
+.rc-table[data-width="25"] { --rt-w: 25%; }
+.rc-table[data-width="33"] { --rt-w: 33.333%; }
+.rc-table[data-width="50"] { --rt-w: 50%; }
+.rc-table[data-width="66"] { --rt-w: 66.666%; }
+.rc-table[data-width="75"] { --rt-w: 75%; }
+.rc-table[data-align="center"] { margin-inline: auto; }
+.rc-table[data-align="right"] { margin-inline-start: auto; }
+.rc-table[data-wrap="around"][data-align="left"] {
+	float: inline-start;
+	margin: 0.4em 1.5em 1em 0;
+}
+.rc-table[data-wrap="around"][data-align="right"] {
+	float: inline-end;
+	margin: 0.4em 0 1em 1.5em;
+}
+.rc-table > table {
+	inline-size: 100%;
+	border-collapse: collapse;
+	font-size: 0.94em;
+	line-height: 1.5;
+}
+.rc-table :is(th, td) {
+	border: 1px solid var(--rc-border);
+	padding: 0.55em 0.8em;
+	vertical-align: top;
+	text-align: start;
+}
+.rc-table th {
+	background-color: var(--rc-sunken);
+	font-weight: 600;
+}
+.rc-table :is(th, td) > :first-child { margin-block-start: 0; }
+.rc-table :is(th, td) > :last-child { margin-block-end: 0; }
+.rc-table :is(th, td)[data-bg] { background-color: var(--cbg); }
+.rc-table :is(th, td)[data-valign="middle"] { vertical-align: middle; }
+.rc-table :is(th, td)[data-valign="bottom"] { vertical-align: bottom; }
+.rc-table :is(th, td)[data-num="true"] {
+	font-variant-numeric: tabular-nums;
+	text-align: end;
+}
+.rc-table > figcaption {
+	font-size: var(--rc-text-small);
+	color: var(--rc-muted);
+	text-align: center;
+	padding-block-start: 0.5em;
+}
+.rc-table > figcaption:empty { display: none; }
+
+/* Sticky header row (desktop and the mobile scroll box). */
+.rc-table[data-sticky="true"] thead th,
+.rc-table[data-sticky="true"] > table > tbody > tr:first-child > th {
+	position: sticky;
+	inset-block-start: 0;
+	z-index: 2;
+}
+
+/* Design presets -----------------------------------------------------------
+   grid (default) = every cell bordered; the table itself just adds what's
+   special about each preset. */
+.rc-table > table[data-style="striped"] tbody tr:nth-child(even) td {
+	background-color: var(--rc-sunken);
+}
+.rc-table > table[data-style="borderless"] :is(th, td) { border: 0; }
+.rc-table > table[data-style="minimal"] :is(th, td) {
+	border: 0;
+	border-block-end: 1px solid var(--rc-border);
+}
+.rc-table > table[data-style="minimal"] th { background-color: transparent; }
+.rc-table > table[data-style="rounded"] {
+	border-radius: 0.75rem;
+	overflow: hidden;
+	border: 1px solid var(--rc-border);
+	box-shadow: 0 1px 4px rgb(0 0 0 / 0.08);
+	border-collapse: separate;
+	border-spacing: 0;
+}
+.rc-table > table[data-style="rounded"] :is(th, td) { border: 0; }
+.rc-table > table[data-style="rounded"] tbody tr + tr :is(th, td) {
+	border-block-start: 1px solid var(--rc-border);
+}
+.rc-table > table[data-style="dark"] thead th,
+.rc-table > table[data-style="dark"] > tbody > tr:first-child > th {
+	background-color: var(--rc-fg);
+	color: var(--rc-bg);
+	border-color: var(--rc-fg);
+}
+.rc-table > table[data-style="brand"] thead th,
+.rc-table > table[data-style="brand"] > tbody > tr:first-child > th {
+	background-color: color-mix(in oklab, var(--rc-fg) 88%, var(--rc-bg));
+	color: var(--rc-bg);
+	border-color: transparent;
+}
+.rc-table > table[data-style="comparison"] tbody tr > :is(th, td):first-child {
+	background-color: var(--rc-sunken);
+	font-weight: 600;
+}
+
+/* Mobile modes ------------------------------------------------------------- */
+@container rc (max-width: 39.999rem) {
+	/* scroll: the figure becomes the sideways scroller with a fade hint. */
+	.rc-table[data-mobile="scroll"] {
+		overflow-x: auto;
+		-webkit-overflow-scrolling: touch;
+	}
+	.rc-table[data-mobile="scroll"]::after {
+		content: "";
+		position: sticky;
+		inset-inline-end: 0;
+		display: block;
+		float: inline-end;
+		inline-size: 2.5rem;
+		block-size: 100%;
+		margin-block-start: -100%;
+		pointer-events: none;
+		background: linear-gradient(
+			to left,
+			var(--rc-bg),
+			transparent
+		);
+	}
+	[dir="ltr"] .rc-table[data-mobile="scroll"]::after {
+		background: linear-gradient(to right, var(--rc-bg), transparent);
+	}
+	.rc-table[data-mobile="scroll"] > table {
+		min-inline-size: 34rem;
+	}
+
+	/* stack: every row becomes a card of "header: value" pairs. The
+	   data-label attributes are injected at render time. */
+	.rc-table[data-mobile="stack"] > table thead { display: none; }
+	.rc-table[data-mobile="stack"] > table tbody tr {
+		display: block;
+		margin-block-end: 0.75rem;
+		border: 1px solid var(--rc-border);
+		border-radius: 0.5rem;
+		overflow: hidden;
+	}
+	.rc-table[data-mobile="stack"] > table tbody tr > :is(td, th) {
+		display: flex;
+		justify-content: space-between;
+		gap: 1rem;
+		border: 0;
+	}
+	.rc-table[data-mobile="stack"] > table tbody tr > :is(td, th) + :is(td, th) {
+		border-block-start: 1px solid var(--rc-border);
+	}
+	.rc-table[data-mobile="stack"] > table tbody tr > :is(td, th)::before {
+		content: attr(data-label);
+		font-weight: 600;
+		color: var(--rc-muted);
+		flex-shrink: 0;
+	}
+	.rc-table[data-mobile="stack"] > table tbody tr > :is(td, th)[data-num="true"] {
+		text-align: start;
+	}
+}
+
+/* --- Buttons --- */
+.rc-btns {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.75rem;
+	align-items: center;
+	margin-block: 1.25rem;
+}
+.rc-btns[data-align="center"] { justify-content: center; }
+.rc-btns[data-align="end"] { justify-content: flex-end; }
+
+.rc-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+	font-family: var(--rc-font-body);
+	font-weight: 600;
+	line-height: 1.2;
+	text-decoration: none;
+	border: 1.5px solid transparent;
+	border-radius: var(--rc-radius);
+	padding: 0.6em 1.4em;
+	font-size: 1rem;
+	cursor: pointer;
+	transition: background-color 0.15s ease, color 0.15s ease,
+		border-color 0.15s ease;
+}
+.rc-btn svg { width: 1em; height: 1em; flex-shrink: 0; }
+.rc-btn:focus-visible {
+	outline: 2px solid var(--rc-ring);
+	outline-offset: 2px;
+}
+.rc-btn[data-size="sm"] { font-size: 0.875rem; padding: 0.45em 1.1em; }
+.rc-btn[data-size="lg"] { font-size: 1.125rem; padding: 0.75em 1.7em; }
+
+.rc-btn[data-variant="primary"] {
+	background: var(--rc-fg);
+	color: var(--rc-bg);
+}
+.rc-btn[data-variant="primary"]:hover {
+	background: color-mix(in oklab, var(--rc-fg) 82%, var(--rc-bg));
+}
+.rc-btn[data-variant="secondary"] {
+	background: var(--rc-sunken);
+	color: var(--rc-fg);
+}
+.rc-btn[data-variant="secondary"]:hover {
+	background: color-mix(in oklab, var(--rc-sunken) 75%, var(--rc-fg) 8%);
+}
+.rc-btn[data-variant="outline"] {
+	background: transparent;
+	border-color: var(--rc-border-strong);
+	color: var(--rc-fg);
+}
+.rc-btn[data-variant="outline"]:hover {
+	background: var(--rc-fg);
+	color: var(--rc-bg);
+}
+.rc-btn[data-variant="text"] {
+	background: transparent;
+	color: var(--rc-fg);
+	padding-inline: 0.4em;
+	text-decoration: underline;
+	text-underline-offset: 0.25em;
+}
+.rc-btn[data-variant="text"]:hover { color: var(--rc-muted); }
+
+/* --- Image extras: focal point, rotate, border, shadow, lightbox --- */
+.rc-doc .rc-img > img {
+	object-position: var(--fx, 50%) var(--fy, 50%);
+}
+.rc-img[data-rotate] {
+	transform: rotate(var(--rot, 0deg));
+}
+.rc-img[data-border] > img {
+	border: 1px solid var(--rc-border-strong);
+}
+.rc-img[data-shadow] > img {
+	box-shadow: 0 8px 24px color-mix(in oklab, var(--rc-fg) 18%, transparent);
+}
+.rc-img[data-lightbox] > img {
+	cursor: zoom-in;
+}
+/* Lightbox overlay (rich-lightbox.tsx mounts this on click) */
+.rc-lightbox {
+	position: fixed;
+	inset: 0;
+	z-index: 60;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 2rem;
+	background: rgb(0 0 0 / 0.85);
+	cursor: zoom-out;
+}
+.rc-lightbox img {
+	max-width: 100%;
+	max-height: 100%;
+	object-fit: contain;
 }

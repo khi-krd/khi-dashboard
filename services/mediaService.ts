@@ -51,6 +51,14 @@ export async function uploadMediaMultiple(
   return data.data
 }
 
+/** Media library: every stored image URL, newest first. */
+export async function listMedia(limit = 300): Promise<string[]> {
+  const { data } = await api.get<{ success: boolean; data: string[] }>(BASE, {
+    params: { limit },
+  })
+  return data?.data ?? []
+}
+
 export async function deleteMedia(fileUrl: string): Promise<void> {
   await api.delete(`${BASE}`, {
     params: { fileUrl },

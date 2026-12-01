@@ -12,10 +12,14 @@ import {
 import { toast } from "sonner"
 
 import { NS } from "@/components/about/about-strings"
+import { missingAltCount } from "@/components/about/rich-page/alt"
 import type { Device, RichLang } from "@/components/about/rich-page/frame"
 import { Button } from "@/components/ui/button"
-import { useUpdateAbout } from "@/hooks/useAbout"
-import { aboutPatchToPayload } from "@/lib/about-page-data"
+import {
+  useAboutRichDraft,
+  usePublishAboutRichDraft,
+  useUnpublishAboutRich,
+} from "@/hooks/useAbout"
 import { isRichPageEmpty } from "@/lib/rich-page/text"
 import { toastApiError } from "@/lib/toast"
 import { cn } from "@/lib/utils"
@@ -51,7 +55,7 @@ function StatusPill({ published }: { published: boolean }) {
   )
 }
 
-/** Edit-mode card: status, publish switch, designer + preview launchers. */
+/** Edit-mode card: status, publish / unpublish of the draft, designer + preview launchers. */
 export function AboutRichPageCard({
   aboutDto,
   onSaved,
@@ -60,22 +64,42 @@ export function AboutRichPageCard({
   onSaved: () => void
 }) {
   const [designer, setDesigner] = useState<null | "edit" | "preview">(null)
-  const updateMut = useUpdateAbout()
-  const published = !!aboutDto.richPublished
+  const aboutId = aboutDto.id ?? 0
+  const draft = useAboutRichDraft(aboutId, !designer)
+  const publishMut = usePublishAboutRichDraft(aboutId)
+  const unpublishMut = useUnpublishAboutRich(aboutId)
+  const published = draft.data?.richPublished ?? !!aboutDto.richPublished
+  const unpublishedChanges = !!draft.data?.unpublishedChanges
+  const busy = publishMut.isPending || unpublishMut.isPending
 
-  const setPublished = (next: boolean) => {
-    if (!aboutDto.id) return
-    if (!window.confirm(next ? S.publishConfirm : S.unpublishConfirm)) return
-    updateMut.mutate(
-      { id: aboutDto.id, payload: { ...aboutPatchToPayload(aboutDto, {}), richPublished: next } },
-      {
-        onSuccess: () => {
-          toast(next ? S.publishedToast : S.unpublishedToast)
-          onSaved()
-        },
-        onError: (err) => toastApiError(err, S.designer.saveFailed),
+  const publish = () => {
+    const d = draft.data
+    if (!d) return
+    if (missingAltCount(d.richBodyCkb) + missingAltCount(d.richBodyKmr) > 0) {
+      // The designer selects the first picture that needs a description.
+      toast.error(S.designer.altMissing("…"))
+      setDesigner("edit")
+      return
+    }
+    if (!window.confirm(S.designer.publishConfirm)) return
+    publishMut.mutate(d.revision, {
+      onSuccess: () => {
+        toast(S.designer.published)
+        onSaved()
       },
-    )
+      onError: (err) => toastApiError(err, S.designer.publishFailed),
+    })
+  }
+
+  const unpublish = () => {
+    if (!window.confirm(S.unpublishConfirm)) return
+    unpublishMut.mutate(undefined, {
+      onSuccess: () => {
+        toast(S.unpublishedToast)
+        onSaved()
+      },
+      onError: (err) => toastApiError(err, S.designer.saveFailed),
+    })
   }
 
   return (
@@ -88,8 +112,11 @@ export function AboutRichPageCard({
           </div>
           <p className="text-muted-foreground max-w-xl text-sm">{S.cardHint}</p>
           <p className="text-muted-foreground text-xs">
-            {published ? S.publishedHint : S.notPublishedHint}
+            {published ? S.publishedHint : S.notPublishedHint} {S.draftHint}
           </p>
+          {published && unpublishedChanges ? (
+            <p className="text-xs text-amber-700 dark:text-amber-400">{S.unpublishedChangesHint}</p>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" onClick={() => setDesigner("edit")}>
@@ -100,14 +127,16 @@ export function AboutRichPageCard({
             <EyeIcon className="size-4" />
             {S.designer.preview}
           </Button>
-          <Button
-            type="button"
-            variant={published ? "outline" : "secondary"}
-            disabled={updateMut.isPending}
-            onClick={() => setPublished(!published)}
-          >
-            {published ? S.unpublish : S.publish}
-          </Button>
+          {!published || unpublishedChanges ? (
+            <Button type="button" variant="secondary" disabled={busy || !draft.data} onClick={publish}>
+              {published ? S.publishDraft : S.publish}
+            </Button>
+          ) : null}
+          {published ? (
+            <Button type="button" variant="outline" disabled={busy} onClick={unpublish}>
+              {S.unpublish}
+            </Button>
+          ) : null}
         </div>
       </div>
       {designer ? (
@@ -116,6 +145,7 @@ export function AboutRichPageCard({
           initialMode={designer}
           onClose={() => {
             setDesigner(null)
+            void draft.refetch()
             onSaved()
           }}
         />

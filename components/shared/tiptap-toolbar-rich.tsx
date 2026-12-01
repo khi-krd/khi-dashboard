@@ -725,7 +725,7 @@ function AudioInsertBody({
 const PICKER_COLS = 10
 const PICKER_ROWS = 8
 
-function TableSizePicker({
+export function TableSizePicker({
   onPick,
 }: {
   onPick: (rows: number, cols: number) => void

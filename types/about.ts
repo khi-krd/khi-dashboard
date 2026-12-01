@@ -84,7 +84,14 @@ export type AboutPage = {
   size: number
 }
 
-export type AboutRichVersionKind = "SAVE" | "PUBLISH" | "RESTORE"
+export type AboutRichVersionKind =
+  | "SAVE"
+  | "AUTOSAVE"
+  | "PUBLISH"
+  | "UNPUBLISH"
+  | "RESTORE"
+  | "DISCARD"
+  | "BASELINE"
 
 export type AboutRichVersionSummary = {
   id: number
@@ -97,4 +104,32 @@ export type AboutRichVersionSummary = {
 export type AboutRichVersionDetail = AboutRichVersionSummary & {
   richBodyCkb: string | null
   richBodyKmr: string | null
+}
+
+/** The designer's draft (admin only). Visitors see it only once published. */
+export type AboutRichDraft = {
+  richBodyCkb: string
+  richBodyKmr: string
+  /** Every write must name the revision it started from (409 otherwise). */
+  revision: number
+  updatedAt: string | null
+  updatedBy: string | null
+  richPublished: boolean
+  publishedAt: string | null
+  publishedBy: string | null
+  /** The draft differs from what visitors see. */
+  unpublishedChanges: boolean
+  /** The version the request wrote, if any. */
+  versionId: number | null
+}
+
+export type AboutRichDraftSave = {
+  /** Omitted = keep that language's stored draft. */
+  richBodyCkb?: string
+  richBodyKmr?: string
+  baseRevision: number
+  /** "Save draft": always leaves a version. */
+  checkpoint?: boolean
+  /** After a conflict: replace the newer draft (it is kept as a version). */
+  overwrite?: boolean
 }

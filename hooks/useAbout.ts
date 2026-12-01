@@ -20,16 +20,20 @@ import {
   getAboutTeamMembers,
   getAboutById,
   getAboutList,
+  getAboutRichDraft,
   getAboutRichVersion,
   getAboutRichVersions,
+  discardAboutRichDraft,
+  publishAboutRichDraft,
   reorderAboutPartners,
   reorderAboutTeamMembers,
   restoreAboutRichVersion,
+  unpublishAboutRich,
   updateAboutPartner,
   updateAboutTeamMember,
   updateAbout,
 } from "@/services/aboutService"
-import type { AboutDto, AboutPage } from "@/types/about"
+import type { AboutDto, AboutPage, AboutRichDraft } from "@/types/about"
 import type { AboutListQueryKeyParts } from "@/lib/about-query-keys"
 
 export function useAboutListQuery(params: AboutListQueryKeyParts) {
@@ -161,15 +165,47 @@ export function useRestoreAboutRichVersion(id: number) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (versionId: number) => restoreAboutRichVersion(id, versionId),
-    onSuccess: (data) => {
-      void queryClient.invalidateQueries({ queryKey: aboutKeys.lists() })
+    onSuccess: (draft) => {
       void queryClient.invalidateQueries({ queryKey: aboutKeys.versions(id) })
-      if (data.id) {
-        queryClient.setQueryData(aboutKeys.detail(data.id), data)
-      }
+      queryClient.setQueryData(aboutKeys.draft(id), draft)
     },
   })
 }
+
+// ─── Rich page draft ─────────────────────────────────────────────────────────
+
+/** Always fetched fresh: the designer seeds its editors from it once. */
+export function useAboutRichDraft(id: number, enabled = true) {
+  return useQuery({
+    queryKey: aboutKeys.draft(id),
+    queryFn: () => getAboutRichDraft(id),
+    enabled: enabled && id > 0,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  })
+}
+
+/** Publish / discard / unpublish: refresh the page list, history and draft. */
+function useRichDraftAction<V>(id: number, fn: (v: V) => Promise<AboutRichDraft>) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (draft) => {
+      queryClient.setQueryData(aboutKeys.draft(id), draft)
+      void queryClient.invalidateQueries({ queryKey: aboutKeys.lists() })
+      void queryClient.invalidateQueries({ queryKey: aboutKeys.versions(id) })
+    },
+  })
+}
+
+export const usePublishAboutRichDraft = (id: number) =>
+  useRichDraftAction(id, (baseRevision: number) => publishAboutRichDraft(id, baseRevision))
+
+export const useDiscardAboutRichDraft = (id: number) =>
+  useRichDraftAction(id, (baseRevision: number) => discardAboutRichDraft(id, baseRevision))
+
+export const useUnpublishAboutRich = (id: number) =>
+  useRichDraftAction(id, () => unpublishAboutRich(id))
 
 export function useAboutTeamMembersQuery() {
   return useQuery({

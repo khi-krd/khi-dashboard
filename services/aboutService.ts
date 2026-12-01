@@ -5,12 +5,15 @@ import {
   normalizeAboutTeamMember,
   normalizeAboutDto,
   normalizeAboutPage,
+  normalizeAboutRichDraft,
   unwrapApiData,
 } from "@/lib/about-normalize"
 import type {
   AboutDto,
   AboutPage,
   AboutPartnerDto,
+  AboutRichDraft,
+  AboutRichDraftSave,
   AboutRichVersionDetail,
   AboutRichVersionSummary,
   AboutTeamMemberDto,
@@ -109,18 +112,58 @@ export async function getAboutRichVersion(
 }
 
 /**
- * Restoring applies the snapshot to the page and records a new RESTORE
- * version — history is append-only. Returns the updated page (the caller
- * re-seeds the editors from it).
+ * Restoring copies the snapshot into the DRAFT and records a new RESTORE
+ * version — history is append-only and the website does not change until
+ * the draft is published. Returns the new draft (the caller re-seeds the
+ * editors from it).
  */
 export async function restoreAboutRichVersion(
   id: number,
   versionId: number,
-): Promise<AboutDto> {
+): Promise<AboutRichDraft> {
   const { data } = await api.post<unknown>(
     `${BASE}/${id}/rich-versions/${versionId}/restore`,
   )
-  return normalizeAboutDto(unwrapApiData(data))
+  return normalizeAboutRichDraft(unwrapApiData(data))
+}
+
+// ─── Rich page draft ─────────────────────────────────────────────────────────
+// Admin-only routes. Visitors only ever see what publishAboutRichDraft copied.
+
+export async function getAboutRichDraft(id: number): Promise<AboutRichDraft> {
+  const { data } = await api.get<unknown>(`${BASE}/${id}/rich-draft`)
+  return normalizeAboutRichDraft(unwrapApiData(data))
+}
+
+/** Autosave / "Save draft". 409 when `baseRevision` is no longer the latest. */
+export async function saveAboutRichDraft(
+  id: number,
+  body: AboutRichDraftSave,
+): Promise<AboutRichDraft> {
+  const { data } = await api.put<unknown>(`${BASE}/${id}/rich-draft`, body)
+  return normalizeAboutRichDraft(unwrapApiData(data))
+}
+
+export async function publishAboutRichDraft(
+  id: number,
+  baseRevision: number,
+): Promise<AboutRichDraft> {
+  const { data } = await api.post<unknown>(`${BASE}/${id}/rich-draft/publish`, { baseRevision })
+  return normalizeAboutRichDraft(unwrapApiData(data))
+}
+
+/** Resets the draft to the published page; the old draft stays in the history. */
+export async function discardAboutRichDraft(
+  id: number,
+  baseRevision: number,
+): Promise<AboutRichDraft> {
+  const { data } = await api.post<unknown>(`${BASE}/${id}/rich-draft/discard`, { baseRevision })
+  return normalizeAboutRichDraft(unwrapApiData(data))
+}
+
+export async function unpublishAboutRich(id: number): Promise<AboutRichDraft> {
+  const { data } = await api.post<unknown>(`${BASE}/${id}/rich-unpublish`)
+  return normalizeAboutRichDraft(unwrapApiData(data))
 }
 
 type AboutTeamPayload = {

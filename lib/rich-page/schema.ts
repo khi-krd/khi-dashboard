@@ -28,14 +28,42 @@
 import {
 	type AnyExtension,
 	type Attributes,
+	Extension,
 	mergeAttributes,
 	Node,
 } from "@tiptap/core";
 import Link from "@tiptap/extension-link";
+import {
+	Table,
+	TableCell,
+	TableHeader,
+	TableRow,
+} from "@tiptap/extension-table";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyleKit } from "@tiptap/extension-text-style";
-import type { DOMOutputSpec } from "@tiptap/pm/model";
+import {
+	type DOMOutputSpec,
+	Fragment,
+	type Node as PMNode,
+} from "@tiptap/pm/model";
 import StarterKit from "@tiptap/starter-kit";
+import { BLOCK_ALIGNS, HEADING_LEVELS } from "./formats";
+import {
+	Abbr,
+	Callout,
+	CustomStyle,
+	DefinitionDesc,
+	DefinitionList,
+	DefinitionTerm,
+	Highlight,
+	Kbd,
+	PageTextStyle,
+	RichTextFormats,
+	Subscript,
+	Superscript,
+	TextDirection,
+	Tooltip,
+} from "./text-formats";
 
 // ============================================================
 // Vocabulary + value ranges (shared with both sanitizers)
@@ -87,6 +115,11 @@ export const RANGES = {
 	/** Intrinsic pixel size of the uploaded file (img width/height attrs). */
 	pixels: { min: 1, max: 20000 },
 	columns: { min: 1, max: 4 },
+	/** Layout columns inside a section: how many, and each one's share in percent. */
+	columnCount: { min: 2, max: 4 },
+	columnWidth: { min: 10, max: 90 },
+	/** Spacer height in rem. */
+	spacer: { min: 0.5, max: 20 },
 } as const;
 
 export const CARD_IMAGE_POSITIONS = ["top", "side"] as const;
@@ -98,6 +131,40 @@ export type CardRatio = (typeof CARD_RATIOS)[number];
 
 export const VIDEO_PROVIDERS = ["youtube", "vimeo"] as const;
 export type VideoProvider = (typeof VIDEO_PROVIDERS)[number];
+
+/**
+ * One-click table designs (data-style on the <table>).
+ *  grid — every cell bordered; striped — zebra rows;
+ *  borderless — no lines; minimal — lines between rows only;
+ *  rounded — card with corner radius + shadow; dark — dark header;
+ *  brand — header in the site accent; comparison — first column reads
+ *  as labels and is emphasised.
+ */
+export const TABLE_STYLES = [
+	"grid",
+	"striped",
+	"borderless",
+	"minimal",
+	"rounded",
+	"dark",
+	"brand",
+	"comparison",
+] as const;
+export type TableStyle = (typeof TABLE_STYLES)[number];
+
+/** How a table behaves under the mobile breakpoint. */
+export const TABLE_MOBILES = ["scroll", "stack"] as const;
+export type TableMobile = (typeof TABLE_MOBILES)[number];
+
+export const TABLE_ALIGNS = ["left", "center", "right"] as const;
+export type TableAlign = (typeof TABLE_ALIGNS)[number];
+export const TABLE_WRAPS = ["none", "around"] as const;
+export type TableWrap = (typeof TABLE_WRAPS)[number];
+export const TABLE_WIDTHS = [25, 33, 50, 66, 75, 100] as const;
+export type TableWidth = (typeof TABLE_WIDTHS)[number];
+
+export const TABLE_VALIGNS = ["top", "middle", "bottom"] as const;
+export type TableVAlign = (typeof TABLE_VALIGNS)[number];
 
 // ============================================================
 // Sections — the page is a list of them ("text" now, "free" reserved)
@@ -391,7 +458,9 @@ export function sectionWrapperAttrs(a: SectionAttrs): Record<string, string> {
 
 export const PageSection = Node.create({
 	name: "pageSection",
-	content: "block+",
+	// Columns ("rcLayout") live only directly in a section — never inside a
+	// list, a quote or another column.
+	content: "(block | rcLayout)+",
 	isolating: true,
 	defining: true,
 	selectable: true,
@@ -474,6 +543,209 @@ declare module "@tiptap/core" {
 }
 
 // ============================================================
+// Columns — 2–4 side by side in a Text section; they stack on phones
+// ============================================================
+
+export const COLUMN_STACKS = ["normal", "reverse"] as const;
+export type ColumnStack = (typeof COLUMN_STACKS)[number];
+
+/** What a column holds: every block except columns themselves (no nesting). */
+export const COLUMN_CONTENT =
+	"(paragraph | heading | bulletList | orderedList | definitionList | blockquote | callout | codeBlock | horizontalRule | cardGroup | videoEmbed | spacer)+";
+
+export type ColumnsAttrs = {
+	/** Percent per column, in document order; adds up to 100. */
+	widths: number[];
+	/** On phones the columns stack; "reverse" puts the last one first. */
+	stack: ColumnStack;
+};
+
+export function equalColumnWidths(count: number): number[] {
+	const n = clampNumber(
+		count,
+		RANGES.columnCount.min,
+		RANGES.columnCount.max,
+		RANGES.columnCount.min,
+		0,
+	);
+	const each = Math.round(1000 / n) / 10;
+	return Array.from({ length: n }, (_, i) =>
+		i === n - 1 ? Math.round((100 - each * (n - 1)) * 10) / 10 : each,
+	);
+}
+
+/**
+ * One width per column (`count`), each clamped to RANGES.columnWidth and
+ * rescaled to add up to exactly 100. A wrong count or bad numbers give equal
+ * columns.
+ */
+export function normalizeColumnWidths(raw: unknown, count: number): number[] {
+	const fallback = equalColumnWidths(count);
+	const n = fallback.length;
+	const list = (
+		Array.isArray(raw)
+			? raw
+			: String(raw ?? "")
+					.trim()
+					.split(/[\s,]+/)
+	)
+		.map((v) => Number.parseFloat(String(v)))
+		.filter((v) => Number.isFinite(v));
+	if (list.length !== n) return fallback;
+	const clamped = list.map((v) =>
+		Math.min(RANGES.columnWidth.max, Math.max(RANGES.columnWidth.min, v)),
+	);
+	const total = clamped.reduce((a, b) => a + b, 0);
+	const out = clamped.map((v) => Math.round((v / total) * 1000) / 10);
+	// Rounding drift goes to the last column so the sum stays exactly 100.
+	const rest = out.slice(0, -1).reduce((a, b) => a + b, 0);
+	out[n - 1] = Math.round((100 - rest) * 10) / 10;
+	return out;
+}
+
+export function normalizeColumnsAttrs(
+	raw: Partial<Record<string, unknown>>,
+	count: number,
+): ColumnsAttrs {
+	return {
+		widths: normalizeColumnWidths(raw.widths, count),
+		stack: oneOf(raw.stack, COLUMN_STACKS, "normal"),
+	};
+}
+
+/** Canonical style: the grid track list, rebuilt from the widths only. */
+export function columnsStyle(a: ColumnsAttrs): string {
+	return `--cols: ${a.widths.map((w) => `${num(w)}fr`).join(" ")};`;
+}
+
+export function columnsWrapperAttrs(a: ColumnsAttrs): Record<string, string> {
+	const out: Record<string, string> = {
+		class: "rc-cols",
+		"data-widths": a.widths.map(num).join(" "),
+	};
+	if (a.stack === "reverse") out["data-stack"] = "reverse";
+	out.style = columnsStyle(a);
+	return out;
+}
+
+const columnChildren = (el: HTMLElement) =>
+	Array.from(el.children).filter((c) => c.classList.contains("rc-col")).length;
+
+export const Columns = Node.create({
+	name: "columns",
+	group: "rcLayout",
+	content: "column{2,4}",
+	isolating: true,
+	defining: true,
+	selectable: true,
+	draggable: false,
+
+	addAttributes() {
+		return {
+			widths: attr([50, 50]),
+			stack: attr("normal"),
+		};
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "div.rc-cols",
+				getAttrs: (element) => {
+					const el = element as HTMLElement;
+					return normalizeColumnsAttrs(
+						{
+							widths: el.getAttribute("data-widths"),
+							stack: el.getAttribute("data-stack"),
+						},
+						columnChildren(el),
+					);
+				},
+			},
+		];
+	},
+
+	renderHTML({ node }) {
+		return [
+			"div",
+			columnsWrapperAttrs(normalizeColumnsAttrs(node.attrs, node.childCount)),
+			0,
+		];
+	},
+});
+
+export const Column = Node.create({
+	name: "column",
+	content: COLUMN_CONTENT,
+	isolating: true,
+	defining: true,
+
+	parseHTML() {
+		return [{ tag: "div.rc-col" }];
+	},
+
+	renderHTML() {
+		return ["div", { class: "rc-col" }, 0];
+	},
+});
+
+// ============================================================
+// Spacer — empty space of a set height
+// ============================================================
+
+export const DEFAULT_SPACER_REM = 3;
+
+export function normalizeSpacerHeight(value: unknown): number {
+	return clampNumber(
+		value,
+		RANGES.spacer.min,
+		RANGES.spacer.max,
+		DEFAULT_SPACER_REM,
+		2,
+	);
+}
+
+export function spacerAttrs(height: number): Record<string, string> {
+	const h = num(normalizeSpacerHeight(height));
+	// style last: browsers serialize it last (ProseMirror sets it via cssText).
+	return {
+		class: "rc-spacer",
+		"data-h": h,
+		"aria-hidden": "true",
+		style: `--h: ${h}rem;`,
+	};
+}
+
+export const Spacer = Node.create({
+	name: "spacer",
+	group: "block",
+	atom: true,
+	selectable: true,
+	draggable: false,
+
+	addAttributes() {
+		return { height: attr(DEFAULT_SPACER_REM) };
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "div.rc-spacer",
+				getAttrs: (element) => ({
+					height: normalizeSpacerHeight(
+						(element as HTMLElement).getAttribute("data-h"),
+					),
+				}),
+			},
+		];
+	},
+
+	renderHTML({ node }) {
+		return ["div", spacerAttrs(node.attrs.height)];
+	},
+});
+
+// ============================================================
 // Image attributes → stored HTML
 // ============================================================
 
@@ -492,6 +764,13 @@ export type PageImageAttrs = {
 	mobile: ImageMobile;
 	naturalWidth: number | null;
 	naturalHeight: number | null;
+	/** Focal point (%) — keeps this spot visible when the frame crops. */
+	fx: number;
+	fy: number;
+	rotate: number;
+	shadow: boolean;
+	border: boolean;
+	lightbox: boolean;
 };
 
 export const DEFAULT_IMAGE_ATTRS: PageImageAttrs = {
@@ -509,6 +788,12 @@ export const DEFAULT_IMAGE_ATTRS: PageImageAttrs = {
 	mobile: "auto",
 	naturalWidth: null,
 	naturalHeight: null,
+	fx: 50,
+	fy: 50,
+	rotate: 0,
+	shadow: false,
+	border: false,
+	lightbox: false,
 };
 
 /** Opacity actually painted — behind-text images are capped. */
@@ -530,6 +815,10 @@ export function imageStyle(a: PageImageAttrs): string {
 	}
 	const opacity = effectiveOpacity(a.layout, a.opacity);
 	if (opacity < 100) parts.push(`--o: ${num(opacity / 100)};`);
+	if (a.fx !== 50 || a.fy !== 50) {
+		parts.push(`--fx: ${num(a.fx)}%;`, `--fy: ${num(a.fy)}%;`);
+	}
+	if (a.rotate !== 0) parts.push(`--rot: ${num(a.rotate)}deg;`);
 	// "--w: 40%; --x: 10%;" — the canonical form browsers and happy-dom both
 	// serialize unchanged, so editor and website HTML stay byte-identical.
 	return parts.join(" ");
@@ -566,6 +855,12 @@ export function normalizeImageAttrs(
 		mobile: oneOf(raw.mobile, IMAGE_MOBILE, "auto"),
 		naturalWidth: pixels(raw.naturalWidth),
 		naturalHeight: pixels(raw.naturalHeight),
+		fx: clampNumber(raw.fx, 0, 100, 50),
+		fy: clampNumber(raw.fy, 0, 100, 50),
+		rotate: clampNumber(raw.rotate, -15, 15, 0),
+		shadow: raw.shadow === true || raw.shadow === "true",
+		border: raw.border === true || raw.border === "true",
+		lightbox: raw.lightbox === true || raw.lightbox === "true",
 	};
 }
 
@@ -585,6 +880,14 @@ export function imageWrapperAttrs(a: PageImageAttrs): Record<string, string> {
 	if (a.rounded) out["data-rounded"] = "true";
 	if (a.mobile !== "auto") out["data-mobile"] = a.mobile;
 	if (a.decorative) out["data-decorative"] = "true";
+	if (a.fx !== 50 || a.fy !== 50) {
+		out["data-fx"] = num(a.fx);
+		out["data-fy"] = num(a.fy);
+	}
+	if (a.rotate !== 0) out["data-rotate"] = num(a.rotate);
+	if (a.shadow) out["data-shadow"] = "true";
+	if (a.border) out["data-border"] = "true";
+	if (a.lightbox) out["data-lightbox"] = "true";
 	out.style = imageStyle(a);
 	return out;
 }
@@ -694,6 +997,12 @@ export const PageImage = Node.create({
 						rounded: el.getAttribute("data-rounded"),
 						mobile: el.getAttribute("data-mobile"),
 						decorative: el.getAttribute("data-decorative"),
+						fx: el.getAttribute("data-fx"),
+						fy: el.getAttribute("data-fy"),
+						rotate: el.getAttribute("data-rotate"),
+						shadow: el.getAttribute("data-shadow"),
+						border: el.getAttribute("data-border"),
+						lightbox: el.getAttribute("data-lightbox"),
 					});
 					return a.src ? a : false;
 				},
@@ -1108,6 +1417,322 @@ export const CardText = Node.create({
 });
 
 // ============================================================
+// Tables — <figure class="rc-table"><table data-style>…</table><figcaption>
+// ============================================================
+
+declare module "@tiptap/core" {
+	interface Commands<ReturnType> {
+		pageTable: {
+			insertPageTable: (opts?: {
+				rows?: number;
+				cols?: number;
+				withHeaderRow?: boolean;
+			}) => ReturnType;
+			setTableStyle: (style: TableStyle | null) => ReturnType;
+			setTableCaption: (caption: string) => ReturnType;
+			setTableAlign: (align: TableAlign) => ReturnType;
+			setTableWrap: (wrap: TableWrap) => ReturnType;
+			setTableWidth: (width: TableWidth) => ReturnType;
+			setTableMobile: (mobile: TableMobile) => ReturnType;
+			toggleTableSticky: () => ReturnType;
+			setCellBackground: (color: string | null) => ReturnType;
+			setCellVAlign: (vAlign: TableVAlign | null) => ReturnType;
+			sortTableRows: (colIndex: number, dir: "asc" | "desc") => ReturnType;
+		};
+	}
+}
+
+export type PageTableAttrs = {
+	caption: string;
+	tableStyle: TableStyle;
+	align: TableAlign;
+	wrap: TableWrap;
+	width: TableWidth;
+	mobile: TableMobile;
+	sticky: boolean;
+};
+
+export const DEFAULT_PAGE_TABLE: PageTableAttrs = {
+	caption: "",
+	tableStyle: "grid",
+	align: "left",
+	wrap: "none",
+	width: 100,
+	mobile: "scroll",
+	sticky: false,
+};
+
+export function normalizeTableAttrs(
+	raw: Record<string, unknown>,
+): PageTableAttrs {
+	const enumOf = <T extends readonly string[]>(
+		list: T,
+		value: unknown,
+		fallback: T[number],
+	): T[number] =>
+		typeof value === "string" && (list as readonly string[]).includes(value)
+			? (value as T[number])
+			: fallback;
+	const width = Number(raw.width);
+	return {
+		caption: typeof raw.caption === "string" ? raw.caption.trim() : "",
+		tableStyle: enumOf(TABLE_STYLES, raw.tableStyle, "grid"),
+		align: enumOf(TABLE_ALIGNS, raw.align, "left"),
+		wrap: enumOf(TABLE_WRAPS, raw.wrap, "none"),
+		width: (TABLE_WIDTHS as readonly number[]).includes(width)
+			? (width as TableWidth)
+			: 100,
+		mobile: enumOf(TABLE_MOBILES, raw.mobile, "scroll"),
+		sticky: raw.sticky === true || raw.sticky === "true" || raw.sticky === "",
+	};
+}
+
+/** The canonical attribute set on the <figure class="rc-table"> wrapper. */
+export function tableWrapperAttrs(a: PageTableAttrs): Record<string, string> {
+	const out: Record<string, string> = {
+		class: "rc-table",
+		"data-style": a.tableStyle,
+		"data-align": a.align,
+		"data-width": num(a.width),
+		"data-wrap": a.wrap,
+		"data-mobile": a.mobile,
+	};
+	if (a.sticky) out["data-sticky"] = "true";
+	return out;
+}
+
+export const PageTable = Table.extend({
+	// The whole table can be picked up and dropped elsewhere.
+	draggable: true,
+
+	addAttributes() {
+		// Attribute parsers receive either <figure class="rc-table"> (our own
+		// output) or a bare <table> (legacy / pasted HTML); a null result keeps
+		// the default rather than overriding the rule's getAttrs.
+		const fig = (element: HTMLElement) =>
+			element.tagName === "FIGURE"
+				? element
+				: element.closest("figure.rc-table");
+		const figAttr = (name: string) => (element: HTMLElement) =>
+			fig(element)?.getAttribute(name);
+		return {
+			...this.parent?.(),
+			caption: {
+				default: "",
+				parseHTML: (element: HTMLElement) =>
+					fig(element)
+						?.querySelector(":scope > figcaption")
+						?.textContent?.trim() || null,
+				renderHTML: () => ({}),
+			},
+			tableStyle: {
+				default: "grid" as TableStyle,
+				parseHTML: (element: HTMLElement) => {
+					const table =
+						element.tagName === "TABLE"
+							? element
+							: element.querySelector("table");
+					return TABLE_STYLES.includes(
+						table?.getAttribute("data-style") as TableStyle,
+					)
+						? table?.getAttribute("data-style")
+						: null;
+				},
+				renderHTML: () => ({}),
+			},
+			align: {
+				default: "left" as TableAlign,
+				parseHTML: figAttr("data-align"),
+				renderHTML: () => ({}),
+			},
+			wrap: {
+				default: "none" as TableWrap,
+				parseHTML: figAttr("data-wrap"),
+				renderHTML: () => ({}),
+			},
+			width: {
+				default: 100 as TableWidth,
+				parseHTML: figAttr("data-width"),
+				renderHTML: () => ({}),
+			},
+			mobile: {
+				default: "scroll" as TableMobile,
+				parseHTML: figAttr("data-mobile"),
+				renderHTML: () => ({}),
+			},
+			sticky: {
+				default: false,
+				parseHTML: (element: HTMLElement) =>
+					fig(element)?.getAttribute("data-sticky") === "true",
+				renderHTML: () => ({}),
+			},
+		};
+	},
+
+	parseHTML() {
+		return [
+			{ tag: "figure.rc-table", contentElement: "table" },
+			{ tag: "table" },
+		];
+	},
+
+	renderHTML(props) {
+		const a = normalizeTableAttrs(props.node.attrs);
+		return [
+			"figure",
+			tableWrapperAttrs(a),
+			["table", { "data-style": a.tableStyle }, ["tbody", 0]],
+			["figcaption", {}, a.caption],
+		];
+	},
+
+	addCommands() {
+		return {
+			...this.parent?.(),
+			insertPageTable:
+				({ rows = 3, cols = 3, withHeaderRow = true } = {}) =>
+				({ chain }) =>
+					chain().insertTable({ rows, cols, withHeaderRow }).run(),
+			setTableStyle:
+				(style: TableStyle | null) =>
+				({ commands }) =>
+					commands.updateAttributes("table", {
+						tableStyle: style ?? "grid",
+					}),
+			setTableCaption:
+				(caption: string) =>
+				({ commands }) =>
+					commands.updateAttributes("table", { caption }),
+			setTableAlign:
+				(align: TableAlign) =>
+				({ commands }) =>
+					commands.updateAttributes("table", { align }),
+			setTableWrap:
+				(wrap: TableWrap) =>
+				({ commands }) =>
+					commands.updateAttributes("table", { wrap }),
+			setTableWidth:
+				(width: TableWidth) =>
+				({ commands }) =>
+					commands.updateAttributes("table", { width }),
+			setTableMobile:
+				(mobile: TableMobile) =>
+				({ commands }) =>
+					commands.updateAttributes("table", { mobile }),
+			toggleTableSticky:
+				() =>
+				({ commands, editor }) =>
+					commands.updateAttributes("table", {
+						sticky: !editor.getAttributes("table").sticky,
+					}),
+			setCellBackground:
+				(color: string | null) =>
+				({ commands }) =>
+					["tableCell", "tableHeader"]
+						.map((type) =>
+							commands.updateAttributes(type, { backgroundColor: color }),
+						)
+						.some(Boolean),
+			setCellVAlign:
+				(vAlign: TableVAlign | null) =>
+				({ commands }) =>
+					["tableCell", "tableHeader"]
+						.map((type) => commands.updateAttributes(type, { vAlign }))
+						.some(Boolean),
+			sortTableRows:
+				(colIndex: number, dir: "asc" | "desc") =>
+				({ tr, state, dispatch }) => {
+					// Locate the table around the selection.
+					const { $from } = state.selection;
+					let tablePos = -1;
+					let table: PMNode | null = null;
+					for (let d = $from.depth; d >= 0; d--) {
+						const n = $from.node(d);
+						if (n.type.name === "table") {
+							table = n;
+							tablePos = $from.before(d);
+							break;
+						}
+					}
+					if (!table || tablePos < 0) return false;
+					// Rows whose every cell is a header stay on top.
+					const header: PMNode[] = [];
+					const body: PMNode[] = [];
+					table.forEach((row) => {
+						let allTh = row.childCount > 0;
+						row.forEach((cell) => {
+							if (cell.type.name !== "tableHeader") allTh = false;
+						});
+						(allTh ? header : body).push(row);
+					});
+					const collator = new Intl.Collator(undefined, {
+						numeric: true,
+						sensitivity: "base",
+					});
+					const cellText = (row: PMNode) =>
+						row.child(colIndex)?.textContent ?? "";
+					body.sort((r1, r2) => {
+						const c = collator.compare(cellText(r1), cellText(r2));
+						return dir === "asc" ? c : -c;
+					});
+					if (dispatch) {
+						tr.replaceWith(
+							tablePos + 1,
+							tablePos + 1 + table.content.size,
+							Fragment.from([...header, ...body]),
+						);
+					}
+					return true;
+				},
+		};
+	},
+});
+
+const cellAttributes = {
+	backgroundColor: {
+		default: null,
+		parseHTML: (element: HTMLElement) =>
+			element.getAttribute("data-bg") || element.style.backgroundColor || null,
+		renderHTML: (attributes: Record<string, unknown>) => {
+			const value = attributes.backgroundColor;
+			return typeof value === "string" && colorOrEmpty(value)
+				? { "data-bg": value, style: `--cbg: ${value};` }
+				: {};
+		},
+	},
+	vAlign: {
+		default: null,
+		parseHTML: (element: HTMLElement) => {
+			const v = element.getAttribute("data-valign");
+			return TABLE_VALIGNS.includes(v as TableVAlign) ? v : null;
+		},
+		renderHTML: (attributes: Record<string, unknown>) =>
+			attributes.vAlign ? { "data-valign": attributes.vAlign } : {},
+	},
+	num: {
+		default: null,
+		parseHTML: (element: HTMLElement) =>
+			element.getAttribute("data-num") === "true" ? true : null,
+		renderHTML: (attributes: Record<string, unknown>) =>
+			attributes.num ? { "data-num": "true" } : {},
+	},
+};
+
+export const PageTableCell = TableCell.extend({
+	addAttributes() {
+		return { ...this.parent?.(), ...cellAttributes };
+	},
+});
+
+export const PageTableHeader = TableHeader.extend({
+	addAttributes() {
+		return { ...this.parent?.(), ...cellAttributes };
+	},
+});
+
+export const PageTableRow = TableRow;
+
+// ============================================================
 // Links — "open in new tab" per link, safe schemes only
 // ============================================================
 
@@ -1126,6 +1751,16 @@ export const PageLink = Link.extend({
 				parseHTML: (element) =>
 					element.getAttribute("target") === "_blank" ? "_blank" : null,
 			},
+			title: {
+				default: null,
+				parseHTML: (element) => element.getAttribute("title"),
+			},
+			nofollow: {
+				default: null,
+				parseHTML: (element) =>
+					/\bnofollow\b/.test(element.getAttribute("rel") ?? "") ? true : null,
+				renderHTML: () => ({}),
+			},
 		};
 	},
 
@@ -1141,12 +1776,14 @@ export const PageLink = Link.extend({
 		];
 	},
 
-	renderHTML({ HTMLAttributes }) {
+	renderHTML({ mark, HTMLAttributes }) {
 		const attrs: Record<string, string> = { href: HTMLAttributes.href ?? "#" };
-		if (HTMLAttributes.target === "_blank") {
-			attrs.target = "_blank";
-			attrs.rel = "noopener noreferrer";
-		}
+		if (HTMLAttributes.target === "_blank") attrs.target = "_blank";
+		if (HTMLAttributes.title) attrs.title = HTMLAttributes.title;
+		const rel: string[] = [];
+		if (HTMLAttributes.target === "_blank") rel.push("noopener", "noreferrer");
+		if (mark.attrs.nofollow) rel.push("nofollow");
+		if (rel.length) attrs.rel = rel.join(" ");
 		return ["a", attrs, 0];
 	},
 }).configure({
@@ -1159,14 +1796,232 @@ export const PageLink = Link.extend({
 });
 
 // ============================================================
+// Buttons — <div class="rc-btns"> wrapping <a class="rc-btn"> atoms
+// ============================================================
+
+export const BUTTON_VARIANTS = [
+	"primary",
+	"secondary",
+	"outline",
+	"text",
+] as const;
+export type ButtonVariant = (typeof BUTTON_VARIANTS)[number];
+
+export const BUTTON_SIZES = ["sm", "md", "lg"] as const;
+export type ButtonSize = (typeof BUTTON_SIZES)[number];
+
+export const BUTTON_GROUP_ALIGNS = ["start", "center", "end"] as const;
+export type ButtonGroupAlign = (typeof BUTTON_GROUP_ALIGNS)[number];
+
+export const BUTTON_ICONS = [
+	"arrow",
+	"download",
+	"external",
+	"phone",
+	"mail",
+] as const;
+export type ButtonIcon = (typeof BUTTON_ICONS)[number];
+
+const BUTTON_ICON_PATHS: Record<ButtonIcon, string> = {
+	arrow: "M5 12h14m0 0-6-6m6 6-6 6",
+	download: "M12 4v10m0 0 4-4m-4 4-4-4M5 19h14",
+	external: "M14 4h6v6m0-6-9 9M19 13v6H5V6h7",
+	phone:
+		"M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z",
+	mail: "M4 6h16v12H4zM4 7l8 6 8-6",
+};
+
+export type PageButtonAttrs = {
+	label: string;
+	href: string;
+	target: "_blank" | null;
+	variant: ButtonVariant;
+	size: ButtonSize;
+	icon: ButtonIcon | null;
+};
+
+export function normalizeButtonAttrs(
+	raw: Record<string, unknown>,
+): PageButtonAttrs {
+	const enumOf = <T extends readonly string[]>(
+		list: T,
+		value: unknown,
+		fallback: T[number],
+	): T[number] =>
+		typeof value === "string" && (list as readonly string[]).includes(value)
+			? (value as T[number])
+			: fallback;
+	return {
+		label: typeof raw.label === "string" ? raw.label.trim().slice(0, 120) : "",
+		href: isSafeHref(raw.href) ? String(raw.href).trim() : "",
+		target: raw.target === "_blank" ? "_blank" : null,
+		variant: enumOf(BUTTON_VARIANTS, raw.variant, "primary"),
+		size: enumOf(BUTTON_SIZES, raw.size, "md"),
+		icon: enumOf(BUTTON_ICONS, raw.icon, "arrow"),
+	};
+}
+
+export const ButtonGroup = Node.create({
+	name: "buttonGroup",
+	group: "block",
+	content: "pageButton+",
+	// A row of buttons — picked up and moved as one block.
+	draggable: true,
+
+	addAttributes() {
+		return {
+			align: {
+				default: "start" as ButtonGroupAlign,
+				parseHTML: (element) => {
+					const v = element.getAttribute("data-align");
+					return BUTTON_GROUP_ALIGNS.includes(v as ButtonGroupAlign) ? v : null;
+				},
+				renderHTML: (attributes) => ({ "data-align": attributes.align }),
+			},
+		};
+	},
+
+	parseHTML() {
+		return [{ tag: "div.rc-btns" }];
+	},
+
+	renderHTML({ HTMLAttributes }) {
+		// class first — the canonical attribute order the sanitizers also emit.
+		return ["div", mergeAttributes({ class: "rc-btns" }, HTMLAttributes), 0];
+	},
+});
+
+export const PageButton = Node.create({
+	name: "pageButton",
+	atom: true,
+	selectable: true,
+	draggable: true,
+
+	addAttributes() {
+		return {
+			label: {
+				default: "",
+				parseHTML: (element) => element.textContent?.trim() || null,
+				renderHTML: () => ({}),
+			},
+			href: {
+				default: "",
+				parseHTML: (element) => {
+					const href = element.getAttribute("href");
+					return isSafeHref(href) ? href : null;
+				},
+				renderHTML: () => ({}),
+			},
+			target: {
+				default: null,
+				parseHTML: (element) =>
+					element.getAttribute("target") === "_blank" ? "_blank" : null,
+				renderHTML: () => ({}),
+			},
+			variant: {
+				default: "primary" as ButtonVariant,
+				parseHTML: (element) =>
+					BUTTON_VARIANTS.includes(
+						element.getAttribute("data-variant") as ButtonVariant,
+					)
+						? element.getAttribute("data-variant")
+						: null,
+				renderHTML: () => ({}),
+			},
+			size: {
+				default: "md" as ButtonSize,
+				parseHTML: (element) =>
+					BUTTON_SIZES.includes(element.getAttribute("data-size") as ButtonSize)
+						? element.getAttribute("data-size")
+						: null,
+				renderHTML: () => ({}),
+			},
+			icon: {
+				default: null,
+				parseHTML: (element) =>
+					BUTTON_ICONS.includes(element.getAttribute("data-icon") as ButtonIcon)
+						? element.getAttribute("data-icon")
+						: null,
+				renderHTML: () => ({}),
+			},
+		};
+	},
+
+	parseHTML() {
+		return [{ tag: "a.rc-btn" }];
+	},
+
+	renderHTML({ node }) {
+		const a = normalizeButtonAttrs(node.attrs);
+		const attrs: Record<string, string> = {
+			class: "rc-btn",
+			"data-variant": a.variant,
+			"data-size": a.size,
+			href: a.href || "#",
+		};
+		if (a.icon) attrs["data-icon"] = a.icon;
+		if (a.target === "_blank") {
+			attrs.target = "_blank";
+			attrs.rel = "noopener noreferrer";
+		}
+		const children: DOMOutputSpec[] = [];
+		if (a.icon) {
+			children.push([
+				"svg",
+				{
+					viewBox: "0 0 24 24",
+					fill: "none",
+					stroke: "currentColor",
+					"stroke-width": "2",
+					"stroke-linecap": "round",
+					"stroke-linejoin": "round",
+					"aria-hidden": "true",
+				},
+				["path", { d: BUTTON_ICON_PATHS[a.icon] }],
+			]);
+		}
+		children.push(a.label as unknown as DOMOutputSpec);
+		return ["a", attrs, ...children];
+	},
+});
+
+declare module "@tiptap/core" {
+	interface Commands<ReturnType> {
+		richButtons: {
+			insertButtonGroup: () => ReturnType;
+		};
+	}
+}
+
+const ButtonGroupCommands = Extension.create({
+	name: "richButtons",
+
+	addCommands() {
+		return {
+			insertButtonGroup:
+				() =>
+				({ chain, state }) => {
+					const group = state.schema.nodes.buttonGroup;
+					const button = state.schema.nodes.pageButton;
+					if (!group || !button) return false;
+					return chain()
+						.insertContent(group.create(null, [button.create()]))
+						.run();
+				},
+		};
+	},
+});
+
+// ============================================================
 // Extension set
 // ============================================================
 
 /**
- * Headings stop at H3: the page title in the hero is the only H1, and the
- * document's sections start at H2.
+ * H1–H6. The hero's page title is already the H1, so the designer warns when
+ * another one is added (allowed, but bad for SEO); a heading's look can
+ * differ from its level ("Style as H2").
  */
-export const RICH_PAGE_HEADING_LEVELS = [2, 3] as const;
+export const RICH_PAGE_HEADING_LEVELS = HEADING_LEVELS;
 
 export function createRichPageExtensions(): AnyExtension[] {
 	return [
@@ -1177,9 +2032,6 @@ export function createRichPageExtensions(): AnyExtension[] {
 			// starter one — both are named "doc", so the starter one must go.
 			document: false,
 			heading: { levels: [...RICH_PAGE_HEADING_LEVELS] },
-			code: false,
-			codeBlock: false,
-			strike: false,
 			link: false,
 			// No automatic empty paragraph after a final card group / video: it
 			// would be saved as a blank line the admin never typed. The gap
@@ -1189,17 +2041,47 @@ export function createRichPageExtensions(): AnyExtension[] {
 		PageLink,
 		TextAlign.configure({
 			types: ["heading", "paragraph"],
-			alignments: ["left", "center", "right", "justify"],
+			// Logical start / end follow the language direction; left / right
+			// stay readable for content written before.
+			alignments: [...BLOCK_ALIGNS],
 		}),
 		// Font size / color / family: the existing editor's text styles, kept
 		// so content written with it (e.g. the 18px founder name) still renders.
-		TextStyleKit.configure({ lineHeight: false, backgroundColor: false }),
+		TextStyleKit.configure({
+			lineHeight: false,
+			backgroundColor: false,
+			textStyle: false,
+		}),
+		PageTextStyle,
+		RichTextFormats,
+		Superscript,
+		Subscript,
+		Highlight,
+		Kbd,
+		Tooltip,
+		Abbr,
+		TextDirection,
+		CustomStyle,
+		Callout,
+		DefinitionList,
+		DefinitionTerm,
+		DefinitionDesc,
 		PageImage,
 		VideoEmbed,
 		CardGroup,
 		Card,
 		CardTitle,
 		CardText,
+		Columns,
+		Column,
+		Spacer,
+		PageTable.configure({ resizable: false }),
+		PageTableRow,
+		PageTableHeader,
+		PageTableCell,
+		ButtonGroup,
+		PageButton,
+		ButtonGroupCommands,
 	];
 }
 
@@ -1207,6 +2089,15 @@ export function createRichPageExtensions(): AnyExtension[] {
 export const RICH_PAGE_CLASSES = [
 	"rc-sec",
 	"rc-sec-body",
+	"rc-lead",
+	"rc-small",
+	"rc-caption",
+	"rc-callout",
+	"rc-callout-body",
+	"rc-tip",
+	"rc-cols",
+	"rc-col",
+	"rc-spacer",
 	"rc-img",
 	"rc-img-cap",
 	"rc-video",
@@ -1217,6 +2108,10 @@ export const RICH_PAGE_CLASSES = [
 	"rc-card-title",
 	"rc-card-text",
 	"rc-card-link",
+	"rc-table",
+	"rc-table-scroll",
+	"rc-btns",
+	"rc-btn",
 ] as const;
 
 export { mergeAttributes };

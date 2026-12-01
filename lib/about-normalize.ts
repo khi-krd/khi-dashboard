@@ -4,6 +4,7 @@ import type {
   AboutDto,
   AboutPartnerDto,
   AboutPage,
+  AboutRichDraft,
   AboutStatDto,
   AboutTeamMemberDto,
 } from "@/types/about"
@@ -49,6 +50,22 @@ export function unwrapApiData<T>(raw: unknown): T {
     if (envelope.data != null) return envelope.data
   }
   return raw as T
+}
+
+export function normalizeAboutRichDraft(raw: unknown): AboutRichDraft {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
+  return {
+    richBodyCkb: coerceStr(o.richBodyCkb) ?? "",
+    richBodyKmr: coerceStr(o.richBodyKmr) ?? "",
+    revision: coerceNum(o.revision) ?? 0,
+    updatedAt: coerceStr(o.updatedAt),
+    updatedBy: coerceStr(o.updatedBy),
+    richPublished: coerceBool(o.richPublished, false),
+    publishedAt: coerceStr(o.publishedAt),
+    publishedBy: coerceStr(o.publishedBy),
+    unpublishedChanges: coerceBool(o.unpublishedChanges, false),
+    versionId: coerceNum(o.versionId),
+  }
 }
 
 function normalizeStat(raw: unknown): AboutStatDto | null {

@@ -1,5 +1,6 @@
-import { Extension, type AnyExtension, type Editor } from "@tiptap/core"
+import { Extension, getMarkRange, type AnyExtension, type Editor } from "@tiptap/core"
 import Placeholder from "@tiptap/extension-placeholder"
+import { TableView } from "@tiptap/extension-table"
 import { Fragment, type Node as PMNode } from "@tiptap/pm/model"
 import {
   NodeSelection,
@@ -12,6 +13,8 @@ import {
 import type { EditorView, NodeView } from "@tiptap/pm/view"
 
 import { NS } from "@/components/about/about-strings"
+import { confirmDelete } from "@/components/about/rich-page/delete"
+import { ColumnsView, SectionInserts, SpacerView } from "@/components/about/rich-page/layout-blocks"
 import { cleanPastedHtml } from "@/components/about/rich-page/paste"
 import {
   Card,
@@ -24,12 +27,25 @@ import {
   normalizeCardGroupAttrs,
   normalizeImageAttrs,
   normalizeSectionAttrs,
+  normalizeTableAttrs,
+  normalizeButtonAttrs,
+  BUTTON_GROUP_ALIGNS,
+  BUTTON_ICONS,
+  BUTTON_SIZES,
+  BUTTON_VARIANTS,
+  ButtonGroup,
+  PageButton,
   PageSection,
+  PageTable,
+  tableWrapperAttrs,
   RANGES,
   SECTION_BGS,
+  SECTION_HIDES,
   SECTION_PADS,
   SECTION_WIDTHS,
   sectionWrapperAttrs,
+  Columns,
+  Spacer,
   VideoEmbed,
   type SectionAttrs,
   type SectionBg,
@@ -49,6 +65,8 @@ export type RichPageEditorHooks = {
   uploadImage: (file: File) => Promise<{ src: string; width?: number; height?: number }>
   /** Ask the designer to pick + upload an image for the card at `pos`. */
   pickCardImage: (pos: number) => void
+  /** Ask the designer for any stored image URL (media library / upload). */
+  pickMedia: (cb: (url: string) => void) => void
   openLinkDialog: () => void
 }
 
@@ -60,7 +78,12 @@ export type RichPageEditorHooks = {
 export function createRichPageEditorExtensions(hooks: RichPageEditorHooks): AnyExtension[] {
   const base = createRichPageExtensions().filter(
     (ext) =>
-      ext.name !== "card" && ext.name !== "videoEmbed" && ext.name !== "pageSection",
+      ext.name !== "card" &&
+      ext.name !== "videoEmbed" &&
+      ext.name !== "pageSection" &&
+      ext.name !== "table" &&
+      ext.name !== "spacer" &&
+      ext.name !== "columns",
   )
   return [
     ...base,
@@ -82,18 +105,82 @@ export function createRichPageEditorExtensions(hooks: RichPageEditorHooks): AnyE
           new VideoView(node, view, getPos as () => number | undefined)
       },
     }),
+    Columns.extend({
+      addNodeView() {
+        return ({ node }) => new ColumnsView(node)
+      },
+    }),
+    Spacer.extend({
+      addNodeView() {
+        return ({ node, view, getPos }) =>
+          new SpacerView(node, view, getPos as () => number | undefined)
+      },
+    }),
+    ButtonGroup.extend({
+      addNodeView() {
+        return ({ node, view, getPos }) =>
+          new ButtonGroupView(node, view, getPos as () => number | undefined)
+      },
+    }),
+    PageButton.extend({
+      addNodeView() {
+        return ({ node, view, getPos }) =>
+          new PageButtonView(node, view, getPos as () => number | undefined)
+      },
+    }),
+    PageTable.extend({
+      addOptions() {
+        return { ...this.parent?.(), resizable: true, View: RcTableView }
+      },
+    }),
+    SectionInserts,
     Placeholder.configure({
       includeChildren: true,
       showOnlyCurrent: false,
-      placeholder: ({ editor, node }) => {
+      placeholder: ({ editor, node, pos }) => {
         if (node.type.name === "cardTitle") return S.cards.titlePlaceholder
         if (node.type.name === "cardText") return S.cards.textPlaceholder
+        if (editor.state.doc.resolve(pos).parent.type.name === "column") return S.layout.columnPlaceholder
         return editor.isEmpty ? S.designer.placeholder : ""
       },
     }),
     RichPageBehaviour.configure({ hooks }),
+    ConfirmBlockDelete,
   ]
 }
+
+// ============================================================
+// Deleting blocks — confirmed first, one undo step, Undo in the toast
+// ============================================================
+
+export { confirmDelete }
+
+const DELETE_MESSAGE: Record<string, () => string> = {
+  pageSection: () => S.section.deleteConfirm,
+  cardGroup: () => S.deletes.cards,
+  videoEmbed: () => S.deletes.video,
+  pageImage: () => S.deletes.image,
+  columns: () => S.deletes.columns,
+  spacer: () => S.deletes.spacer,
+}
+
+/** Backspace / Delete on a selected block asks first (runs before the core keymap). */
+const ConfirmBlockDelete = Extension.create({
+  name: "confirmBlockDelete",
+  priority: 1000,
+
+  addKeyboardShortcuts() {
+    const run = ({ editor }: { editor: Editor }) => {
+      const sel = editor.state.selection
+      const message = sel instanceof NodeSelection ? DELETE_MESSAGE[sel.node.type.name] : undefined
+      if (!message) return false
+      // Handled either way: a declined confirm keeps the block.
+      confirmDelete(editor.view, message(), () => editor.commands.deleteSelection())
+      return true
+    }
+    return { Backspace: run, Delete: run }
+  },
+})
 
 // ============================================================
 // Card node view — same <article class="rc-card"> + editor controls
@@ -417,6 +504,27 @@ export function neighbourBlockStart(
 
 const behaviourKey = new PluginKey("richPageBehaviour")
 
+/** The little card that floats under a clicked link (open / edit / copy / remove). */
+function linkCard(): HTMLElement {
+  const L = S.linkCard
+  const card = document.createElement("div")
+  card.className = "rc-linkcard"
+  card.contentEditable = "false"
+  const href = document.createElement("span")
+  href.dataset.role = "href"
+  href.className = "rc-linkcard-href"
+  card.appendChild(href)
+  for (const role of ["open", "edit", "copy", "remove"] as const) {
+    const b = document.createElement("button")
+    b.type = "button"
+    b.className = "rc-linkcard-btn"
+    b.dataset.role = role
+    b.textContent = L[role]
+    card.appendChild(b)
+  }
+  return card
+}
+
 const RichPageBehaviour = Extension.create<{ hooks: RichPageEditorHooks | null }>({
   name: "richPageBehaviour",
 
@@ -481,6 +589,56 @@ const RichPageBehaviour = Extension.create<{ hooks: RichPageEditorHooks | null }
         key: behaviourKey,
         props: {
           transformPastedHTML: (html) => cleanPastedHtml(html),
+          handleClick: (view, pos, event) => {
+            const target = event.target as HTMLElement
+            const anchor = target.closest?.("a")
+            if (!anchor || !view.dom.contains(anchor)) return false
+            // Buttons have their own selection/settings — leave them alone.
+            if (anchor.classList.contains("rc-btn") || anchor.closest(".rc-btn-settings"))
+              return false
+            const card = linkCard()
+            // Position under the link, inside the editor's scroll frame.
+            const host = view.dom.parentElement
+            if (!host) return false
+            // The card is absolutely positioned inside the editor wrapper.
+            if (getComputedStyle(host).position === "static") host.style.position = "relative"
+            const r = anchor.getBoundingClientRect()
+            const hr = host.getBoundingClientRect()
+            card.style.top = `${r.bottom - hr.top + host.scrollTop + 6}px`
+            const start = document.dir === "rtl" || getComputedStyle(host).direction === "rtl"
+            card.style[start ? "right" : "left"] =
+              `${(start ? hr.right - r.right : r.left - hr.left)}px`
+            const href = anchor.getAttribute("href") ?? ""
+            card.querySelector<HTMLElement>("[data-role=href]")!.textContent = href
+            card.querySelector<HTMLButtonElement>("[data-role=open]")!.onclick = () =>
+              window.open(href, "_blank", "noopener")
+            card.querySelector<HTMLButtonElement>("[data-role=edit]")!.onclick = () =>
+              hooks?.openLinkDialog()
+            card.querySelector<HTMLButtonElement>("[data-role=copy]")!.onclick = () =>
+              void navigator.clipboard?.writeText(href).catch(() => {})
+            card.querySelector<HTMLButtonElement>("[data-role=remove]")!.onclick = () => {
+              const range = getMarkRange(
+                view.state.doc.resolve(pos),
+                view.state.schema.marks.link,
+              )
+              if (range) {
+                view.dispatch(
+                  view.state.tr.removeMark(range.from, range.to, view.state.schema.marks.link),
+                )
+              }
+              card.remove()
+            }
+            host.appendChild(card)
+            const off = (e: Event) => {
+              if (!card.contains(e.target as globalThis.Node)) {
+                card.remove()
+                document.removeEventListener("pointerdown", off, true)
+              }
+            }
+            setTimeout(() => document.addEventListener("pointerdown", off, true), 0)
+            event.preventDefault()
+            return true
+          },
           handlePaste: (view, event) => {
             const files = Array.from(event.clipboardData?.files ?? [])
             if (!files.length) return false
@@ -573,6 +731,389 @@ export function cardGroupAttrsOf(node: PMNode) {
 export { cardGroupWrapperAttrs }
 
 // ============================================================
+// Table node view — caption field + move handle + mirrored attrs
+// ============================================================
+
+const TABLE_MOVE_ICON = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5v13M1.5 8h13"/><path d="M8 1.5 5.75 3.75M8 1.5l2.25 2.25M8 14.5l-2.25-2.25M8 14.5l2.25 2.25M1.5 8l2.25-2.25M1.5 8l-2.25 2.25M14.5 8l-2.25-2.25M14.5 8l-2.25 2.25"/></svg>`
+
+class RcTableView extends TableView {
+  private readonly captionEl: HTMLElement
+  private readonly input: HTMLInputElement
+  private readonly handle: HTMLElement
+
+  constructor(node: PMNode, cellMinWidth: number, private readonly view: EditorView) {
+    super(node, cellMinWidth)
+    this.dom.classList.add("rc-table")
+
+    this.handle = document.createElement("span")
+    this.handle.className = "rc-table-handle"
+    this.handle.setAttribute("data-drag-handle", "")
+    this.handle.contentEditable = "false"
+    this.handle.title = S.tables.drag
+    this.handle.setAttribute("aria-label", S.tables.drag)
+    this.handle.innerHTML = TABLE_MOVE_ICON
+    this.dom.appendChild(this.handle)
+
+    this.captionEl = document.createElement("figcaption")
+    this.captionEl.className = "rc-table-caption-edit"
+    this.input = document.createElement("input")
+    this.input.type = "text"
+    this.input.className = "rc-caption-input"
+    this.input.placeholder = S.tables.captionPlaceholder
+    this.input.value = (node.attrs.caption as string) ?? ""
+    this.input.addEventListener("input", () => {
+      const pos = this.findPos()
+      if (pos === null) return
+      this.view.dispatch(
+        this.view.state.tr.setNodeMarkup(pos, undefined, {
+          ...this.node.attrs,
+          caption: this.input.value,
+        }),
+      )
+    })
+    this.captionEl.appendChild(this.input)
+    this.dom.appendChild(this.captionEl)
+
+    this.applyAttrs(node)
+  }
+
+  update(node: PMNode): boolean {
+    if (!super.update(node)) return false
+    this.applyAttrs(node)
+    const caption = (node.attrs.caption as string) ?? ""
+    if (document.activeElement !== this.input && this.input.value !== caption) {
+      this.input.value = caption
+    }
+    return true
+  }
+
+  stopEvent(event: Event): boolean {
+    const t = event.target as globalThis.Node
+    return this.captionEl.contains(t) || this.handle.contains(t)
+  }
+
+  ignoreMutation(mutation: { type: string; target: Node }): boolean {
+    if (mutation.type === "selection") return false
+    const t = mutation.target as globalThis.Node
+    if (this.captionEl.contains(t) || this.handle.contains(t)) return true
+    return !this.contentDOM?.contains(t)
+  }
+
+  private applyAttrs(node: PMNode) {
+    const a = normalizeTableAttrs(node.attrs)
+    for (const [k, v] of Object.entries(tableWrapperAttrs(a))) {
+      if (k !== "class") this.dom.setAttribute(k, v)
+    }
+    this.table.setAttribute("data-style", a.tableStyle)
+  }
+
+  /** The node view receives no `getPos`; locate the live node by identity. */
+  private findPos(): number | null {
+    let found: number | null = null
+    this.view.state.doc.descendants((n, pos) => {
+      if (found !== null) return false
+      if (n === this.node) {
+        found = pos
+        return false
+      }
+      return true
+    })
+    return found
+  }
+}
+
+// ============================================================
+// Buttons — group chrome + per-button settings popover
+// ============================================================
+
+const BTN_S = () => S.buttons
+
+function field(label: string, input: HTMLElement): HTMLElement {
+  const wrap = document.createElement("label")
+  wrap.className = "rc-sec-field"
+  const span = document.createElement("span")
+  span.textContent = label
+  wrap.append(span, input)
+  return wrap
+}
+
+class ButtonGroupView implements NodeView {
+  dom: HTMLElement
+  contentDOM: HTMLElement
+  private chrome: HTMLElement
+
+  constructor(
+    private node: PMNode,
+    private view: EditorView,
+    private getPos: () => number | undefined,
+  ) {
+    this.dom = document.createElement("div")
+    this.dom.className = "rc-btns"
+    this.chrome = document.createElement("div")
+    this.chrome.className = "rc-btns-chrome"
+    this.chrome.contentEditable = "false"
+
+    const add = document.createElement("button")
+    add.type = "button"
+    add.className = "rc-sec-btn"
+    add.title = BTN_S().add
+    add.setAttribute("aria-label", BTN_S().add)
+    add.innerHTML = ICONS.plus
+    add.addEventListener("click", (e) => {
+      e.preventDefault()
+      const pos = this.getPos()
+      if (pos == null) return
+      const btn = this.view.state.schema.nodes.pageButton.create()
+      const tr = this.view.state.tr.insert(pos + 1 + this.node.content.size, btn)
+      this.view.dispatch(tr)
+    })
+    const align = document.createElement("select")
+    align.title = BTN_S().align
+    align.setAttribute("aria-label", BTN_S().align)
+    for (const v of BUTTON_GROUP_ALIGNS) {
+      const o = document.createElement("option")
+      o.value = v
+      o.textContent = (
+        {
+          start: S.toolbar.alignLeft,
+          center: S.toolbar.alignCenter,
+          end: S.toolbar.alignRight,
+        } as Record<string, string>
+      )[v]
+      align.appendChild(o)
+    }
+    align.value = (this.node.attrs.align as string) ?? "start"
+    align.addEventListener("change", () => this.patch({ align: align.value }))
+    const del = document.createElement("button")
+    del.type = "button"
+    del.className = "rc-sec-btn"
+    del.title = BTN_S().removeGroup
+    del.setAttribute("aria-label", BTN_S().removeGroup)
+    del.innerHTML = ICONS.trash
+    del.addEventListener("click", (e) => {
+      e.preventDefault()
+      const pos = this.getPos()
+      if (pos == null) return
+      const size = this.node.nodeSize
+      confirmDelete(this.view, BTN_S().removeGroup, () => {
+        this.view.dispatch(this.view.state.tr.delete(pos, pos + size))
+      })
+    })
+    this.chrome.append(add, align, del)
+    this.contentDOM = document.createElement("div")
+    this.contentDOM.className = "rc-btns-body"
+    this.dom.append(this.chrome, this.contentDOM)
+    this.render()
+  }
+
+  private patch(p: Record<string, unknown>) {
+    const pos = this.getPos()
+    if (pos == null) return
+    this.view.dispatch(
+      this.view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, ...p }),
+    )
+  }
+
+  private render() {
+    this.dom.setAttribute("data-align", (this.node.attrs.align as string) ?? "start")
+  }
+
+  update(node: PMNode): boolean {
+    if (node.type.name !== "buttonGroup") return false
+    this.node = node
+    this.render()
+    return true
+  }
+
+  stopEvent(event: Event): boolean {
+    return this.chrome.contains(event.target as globalThis.Node)
+  }
+
+  ignoreMutation(m: { type: string; target: Node }): boolean {
+    if (m.type === "selection") return false
+    const t = m.target as globalThis.Node
+    if (this.chrome.contains(t)) return true
+    return !this.contentDOM.contains(t)
+  }
+}
+
+class PageButtonView implements NodeView {
+  dom: HTMLElement
+  private settings: HTMLElement
+
+  constructor(
+    private node: PMNode,
+    private view: EditorView,
+    private getPos: () => number | undefined,
+  ) {
+    this.dom = document.createElement("a")
+    // Never navigate — a click is for selecting the button, not following it.
+    this.dom.addEventListener("click", (e) => e.preventDefault())
+    this.settings = document.createElement("span")
+    this.settings.className = "rc-btn-settings"
+    this.settings.contentEditable = "false"
+    this.settings.hidden = true
+    this.buildSettings()
+    this.dom.appendChild(this.settings)
+    this.render()
+  }
+
+  private patch(p: Record<string, unknown>) {
+    const pos = this.getPos()
+    if (pos == null) return
+    this.view.dispatch(
+      this.view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, ...p }),
+    )
+  }
+
+  private sel(list: readonly string[], get: () => string, set: (v: string) => void): HTMLSelectElement {
+    const sel = document.createElement("select")
+    for (const o of list) {
+      const opt = document.createElement("option")
+      opt.value = o
+      opt.textContent = o
+      sel.appendChild(opt)
+    }
+    sel.value = get()
+    sel.addEventListener("change", () => set(sel.value))
+    return sel
+  }
+
+  private buildSettings() {
+    const a = () => normalizeButtonAttrs(this.node.attrs)
+    const L = BTN_S()
+    const label = document.createElement("input")
+    label.type = "text"
+    label.placeholder = L.labelPlaceholder
+    label.value = a().label
+    label.addEventListener("input", () => this.patch({ label: label.value }))
+    const href = document.createElement("input")
+    href.type = "text"
+    href.dir = "ltr"
+    href.placeholder = L.linkPlaceholder
+    href.value = a().href
+    href.addEventListener("change", () => this.patch({ href: href.value }))
+    const variant = this.sel(
+      [...BUTTON_VARIANTS],
+      () => a().variant,
+      (v) => this.patch({ variant: v }),
+    )
+    for (const o of variant.options) {
+      o.textContent = { primary: L.primary, secondary: L.secondary, outline: L.outline, text: L.text }[o.value as never] ?? o.value
+    }
+    const size = this.sel([...BUTTON_SIZES], () => a().size, (v) => this.patch({ size: v }))
+    for (const o of size.options) {
+      o.textContent = { sm: L.sizeS, md: L.sizeM, lg: L.sizeL }[o.value as never] ?? o.value
+    }
+    const icon = this.sel(
+      ["", ...BUTTON_ICONS],
+      () => a().icon ?? "",
+      (v) => this.patch({ icon: v || null }),
+    )
+    for (const o of icon.options) o.textContent = o.value === "" ? L.noIcon : o.value
+    const newTab = document.createElement("label")
+    newTab.className = "rc-sec-field"
+    const cb = document.createElement("input")
+    cb.type = "checkbox"
+    cb.checked = a().target === "_blank"
+    cb.addEventListener("change", () => this.patch({ target: cb.checked ? "_blank" : null }))
+    newTab.append(cb, ` ${L.newTab}`)
+    const del = document.createElement("button")
+    del.type = "button"
+    del.className = "rc-sec-btn"
+    del.title = L.remove
+    del.innerHTML = ICONS.trash
+    del.addEventListener("click", (e) => {
+      e.preventDefault()
+      const pos = this.getPos()
+      if (pos == null) return
+      const tr = this.view.state.tr.delete(pos, pos + this.node.nodeSize)
+      this.view.dispatch(tr)
+    })
+    this.settings.append(
+      field(L.label, label),
+      field(L.link, href),
+      field(L.style, variant),
+      field(L.size, size),
+      field(L.icon, icon),
+      newTab,
+      del,
+    )
+  }
+
+  private render() {
+    const a = normalizeButtonAttrs(this.node.attrs)
+    const keep = this.settings
+    this.dom.replaceChildren()
+    this.dom.className = "rc-btn"
+    this.dom.setAttribute("data-variant", a.variant)
+    this.dom.setAttribute("data-size", a.size)
+    if (a.icon) this.dom.setAttribute("data-icon", a.icon)
+    else this.dom.removeAttribute("data-icon")
+    this.dom.setAttribute("href", a.href || "#")
+    if (a.target === "_blank") {
+      this.dom.setAttribute("target", "_blank")
+      this.dom.setAttribute("rel", "noopener noreferrer")
+    } else {
+      this.dom.removeAttribute("target")
+      this.dom.removeAttribute("rel")
+    }
+    if (a.icon) {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
+      svg.setAttribute("viewBox", "0 0 24 24")
+      svg.setAttribute("fill", "none")
+      svg.setAttribute("stroke", "currentColor")
+      svg.setAttribute("stroke-width", "2")
+      svg.setAttribute("aria-hidden", "true")
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path")
+      p.setAttribute(
+        "d",
+        (
+          {
+            arrow: "M5 12h14m0 0-6-6m6 6-6 6",
+            download: "M12 4v10m0 0 4-4m-4 4-4-4M5 19h14",
+            external: "M14 4h6v6m0-6-9 9M19 13v6H5V6h7",
+            phone: "M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z",
+            mail: "M4 6h16v12H4zM4 7l8 6 8-6",
+          } as Record<string, string>
+        )[a.icon],
+      )
+      svg.appendChild(p)
+      this.dom.appendChild(svg)
+    }
+    this.dom.appendChild(document.createTextNode(a.label || S.buttons.labelPlaceholder))
+    this.dom.appendChild(keep)
+  }
+
+  update(node: PMNode): boolean {
+    if (node.type.name !== "pageButton") return false
+    this.node = node
+    this.render()
+    return true
+  }
+
+  selectNode() {
+    this.settings.hidden = false
+    this.dom.classList.add("rc-btn-active")
+  }
+
+  deselectNode() {
+    this.settings.hidden = true
+    this.dom.classList.remove("rc-btn-active")
+  }
+
+  stopEvent(event: Event): boolean {
+    return this.settings.contains(event.target as globalThis.Node)
+  }
+
+  ignoreMutation(m: { type: string; target: Node }): boolean {
+    // The whole <a> is editor-rendered chrome around an atom node — nothing in
+    // it is document content ProseMirror should read back.
+    return m.type !== "selection"
+  }
+}
+
+// ============================================================
 // Section node view — the same <section class="rc-sec"> + a chrome bar
 // ============================================================
 
@@ -638,6 +1179,8 @@ const ICONS = {
   plus: svgIcon('<path d="M10 4v12M4 10h12"/>'),
   trash: svgIcon('<path d="M4 6h12M8 6V4.5A1.5 1.5 0 0 1 9.5 3h1A1.5 1.5 0 0 1 12 4.5V6M6.5 6l.7 10a1.5 1.5 0 0 0 1.5 1.4h2.6a1.5 1.5 0 0 0 1.5-1.4l.7-10"/>'),
   eyeOff: svgIcon('<path d="M4 4l12 12M8.2 5.2A8.6 8.6 0 0 1 10 5c4.5 0 7.5 5 7.5 5a13.4 13.4 0 0 1-2.3 3M5.9 6.4A13.2 13.2 0 0 0 2.5 10S6 15 10 15a8.3 8.3 0 0 0 2.5-.4"/>'),
+  eye: svgIcon('<path d="M2.5 10S5.5 5 10 5s7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5Z"/><circle cx="10" cy="10" r="2.2"/>'),
+  grip: '<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="7" cy="5" r="1.4"/><circle cx="13" cy="5" r="1.4"/><circle cx="7" cy="10" r="1.4"/><circle cx="13" cy="10" r="1.4"/><circle cx="7" cy="15" r="1.4"/><circle cx="13" cy="15" r="1.4"/></svg>',
 }
 
 class SectionView implements NodeView {
@@ -646,6 +1189,7 @@ class SectionView implements NodeView {
   private chrome: HTMLElement
   private settings!: HTMLElement
   private label!: HTMLElement
+  private hideButton!: HTMLButtonElement
 
   constructor(
     private node: PMNode,
@@ -686,12 +1230,18 @@ class SectionView implements NodeView {
     this.label.className = "rc-sec-label"
     const bar = document.createElement("div")
     bar.className = "rc-sec-bar"
+    const grip = this.chromeButton(ICONS.grip, SEC_S.drag, () => {})
+    grip.classList.add("rc-sec-grip")
+    grip.addEventListener("pointerdown", (e) => this.startDrag(e))
+    this.hideButton = this.chromeButton(ICONS.eyeOff, SEC_S.hideAll, () => this.toggleHideAll())
     bar.append(
+      grip,
       this.label,
       this.chromeButton(ICONS.up, SEC_S.moveUp, () => this.move(-1)),
       this.chromeButton(ICONS.down, SEC_S.moveDown, () => this.move(1)),
       this.chromeButton(ICONS.dup, SEC_S.duplicate, () => this.duplicate()),
       this.chromeButton(ICONS.plus, SEC_S.addBelow, () => this.addBelow()),
+      this.hideButton,
       this.chromeButton(ICONS.gear, SEC_S.settings, () => this.toggleSettings()),
       this.chromeButton(ICONS.trash, SEC_S.deleteSec, () => this.remove()),
     )
@@ -822,22 +1372,9 @@ class SectionView implements NodeView {
       pick.type = "button"
       pick.className = "rc-sec-field rc-sec-pick"
       pick.textContent = `${SEC_S.pickBgImage}${a().bgImage ? " ✓" : ""}`
-      pick.addEventListener("click", async (e) => {
+      pick.addEventListener("click", (e) => {
         e.preventDefault()
-        const input = document.createElement("input")
-        input.type = "file"
-        input.accept = "image/*"
-        input.onchange = async () => {
-          const file = input.files?.[0]
-          if (!file) return
-          try {
-            const res = await this.hooks.uploadImage(file)
-            patch({ bgImage: res.src })
-          } catch {
-            /* uploadImage shows its own toast */
-          }
-        }
-        input.click()
+        this.hooks.pickMedia((url) => patch({ bgImage: url }))
       })
       grid.append(pick)
       const opacity = document.createElement("label")
@@ -909,6 +1446,100 @@ class SectionView implements NodeView {
     replaceTopSections(this.view, sections, to)
   }
 
+  /** Hidden on every device ⇄ shown everywhere. */
+  private toggleHideAll() {
+    const pos = this.getPos()
+    if (pos == null) return
+    const a = normalizeSectionAttrs(this.node.attrs)
+    const all = SECTION_HIDES.every((d) => a.hide.includes(d))
+    const next = normalizeSectionAttrs({ ...a, hide: all ? "" : SECTION_HIDES.join(" ") })
+    this.view.dispatch(
+      this.view.state.tr.setNodeMarkup(pos, undefined, next as unknown as Record<string, unknown>),
+    )
+  }
+
+  /**
+   * Drag the grip to reorder: a line shows where the section will land;
+   * released, the sections are rebuilt in the new order (one undo step).
+   * Escape cancels. Near the top / bottom edge the canvas scrolls.
+   */
+  private startDrag(e: PointerEvent) {
+    e.preventDefault()
+    const from = this.myIndex().index
+    if (from < 0) return
+    const scroller = this.view.dom.closest(".rc-stage") as HTMLElement | null
+    const line = document.createElement("div")
+    line.className = "rc-sec-drop-line"
+    document.body.append(line)
+    this.dom.classList.add("rc-sec-dragging")
+    let target = from
+    let lastY = e.clientY
+
+    const place = (clientY: number) => {
+      const doms = topSections(this.view)
+        .map((t) => this.view.nodeDOM(t.pos))
+        .filter((d): d is HTMLElement => d instanceof HTMLElement)
+      if (!doms.length) return
+      target = doms.length
+      for (let i = 0; i < doms.length; i++) {
+        const r = doms[i].getBoundingClientRect()
+        if (clientY < r.top + r.height / 2) {
+          target = i
+          break
+        }
+      }
+      const ref = doms[Math.min(target, doms.length - 1)].getBoundingClientRect()
+      const docRect = this.view.dom.getBoundingClientRect()
+      const y = target < doms.length ? ref.top : ref.bottom
+      line.style.left = `${docRect.left}px`
+      line.style.width = `${docRect.width}px`
+      line.style.top = `${y - 2}px`
+      line.hidden = target === from || target === from + 1
+    }
+    const autoScroll = window.setInterval(() => {
+      if (!scroller) return
+      const r = scroller.getBoundingClientRect()
+      const edge = 48
+      const dy = lastY < r.top + edge ? -14 : lastY > r.bottom - edge ? 14 : 0
+      if (dy) {
+        scroller.scrollBy(0, dy)
+        place(lastY)
+      }
+    }, 30)
+    const move = (ev: PointerEvent) => {
+      lastY = ev.clientY
+      place(ev.clientY)
+    }
+    const finish = (commit: boolean) => {
+      window.clearInterval(autoScroll)
+      window.removeEventListener("pointermove", move)
+      window.removeEventListener("pointerup", up)
+      window.removeEventListener("pointercancel", cancel)
+      window.removeEventListener("keydown", key, true)
+      line.remove()
+      this.dom.classList.remove("rc-sec-dragging")
+      if (!commit || target === from || target === from + 1) return
+      const { sections } = this.myIndex()
+      const [moved] = sections.splice(from, 1)
+      const to = target > from ? target - 1 : target
+      sections.splice(to, 0, moved)
+      replaceTopSections(this.view, sections, to)
+    }
+    const up = () => finish(true)
+    const cancel = () => finish(false)
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return
+      ev.preventDefault()
+      ev.stopPropagation()
+      finish(false)
+    }
+    window.addEventListener("pointermove", move)
+    window.addEventListener("pointerup", up)
+    window.addEventListener("pointercancel", cancel)
+    window.addEventListener("keydown", key, true)
+    place(e.clientY)
+  }
+
   private duplicate() {
     const { index, sections } = this.myIndex()
     if (index < 0) return
@@ -931,19 +1562,20 @@ class SectionView implements NodeView {
   }
 
   private remove() {
-    if (!window.confirm(SEC_S.deleteConfirm)) return
-    const { index, sections } = this.myIndex()
-    if (index < 0) return
-    sections.splice(index, 1)
-    if (!sections.length) {
-      sections.push(
-        this.view.state.schema.nodes.pageSection.create(
-          { ...DEFAULT_SECTION_ATTRS },
-          this.view.state.schema.nodes.paragraph.create(),
-        ),
-      )
-    }
-    replaceTopSections(this.view, sections, Math.min(index, sections.length - 1))
+    confirmDelete(this.view, SEC_S.deleteConfirm, () => {
+      const { index, sections } = this.myIndex()
+      if (index < 0) return
+      sections.splice(index, 1)
+      if (!sections.length) {
+        sections.push(
+          this.view.state.schema.nodes.pageSection.create(
+            { ...DEFAULT_SECTION_ATTRS },
+            this.view.state.schema.nodes.paragraph.create(),
+          ),
+        )
+      }
+      replaceTopSections(this.view, sections, Math.min(index, sections.length - 1))
+    })
   }
 
   // ── Render ──────────────────────────────────────────────────────────────
@@ -965,6 +1597,7 @@ class SectionView implements NodeView {
       "data-bg-opacity",
       "data-min-h",
       "data-hide",
+      "data-rc-hidden-note",
       "style",
       "id",
     ]) {
@@ -978,6 +1611,13 @@ class SectionView implements NodeView {
       ? `${SEC_S.hiddenBadge}: ${a.hide.map((h) => HIDE_LABEL[h]).join(", ")}`
       : ""
     this.dom.classList.toggle("rc-sec-hidden-mark", a.hide.length > 0)
+    // Editor only (never serialized): the badge text for "hidden on this device".
+    this.dom.setAttribute("data-rc-hidden-note", SEC_S.hiddenHere)
+    const all = SECTION_HIDES.every((d) => a.hide.includes(d))
+    this.hideButton.innerHTML = all ? ICONS.eye : ICONS.eyeOff
+    this.hideButton.title = all ? SEC_S.showAll : SEC_S.hideAll
+    this.hideButton.setAttribute("aria-label", this.hideButton.title)
+    this.hideButton.setAttribute("aria-pressed", String(all))
   }
 
   update(node: PMNode) {

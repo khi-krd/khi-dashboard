@@ -7,6 +7,7 @@ import type { Node as PMNode } from "@tiptap/pm/model"
 import { NodeSelection, PluginKey, Selection, type EditorState } from "@tiptap/pm/state"
 import {
   ArrowPathIcon,
+  ScissorsIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   DocumentDuplicateIcon,
@@ -17,6 +18,7 @@ import {
 
 import { NS } from "@/components/about/about-strings"
 import {
+  confirmDelete,
   moveCard,
   selectedImage,
 } from "@/components/about/rich-page/editor-extensions"
@@ -35,6 +37,14 @@ import {
   WRAP_LAYOUTS,
   type ImageLayout,
 } from "@/lib/rich-page/schema"
+import {
+  columnsContext,
+  deleteColumns,
+  setColumnCount,
+  setColumnsAttrs,
+  unwrapColumns,
+} from "@/components/about/rich-page/layout-blocks"
+import { equalColumnWidths } from "@/lib/rich-page/schema"
 import { cn } from "@/lib/utils"
 
 const S = NS.richPage
@@ -46,8 +56,23 @@ const bubbleOptions = {
   flip: true,
   shift: { padding: 8 },
 } as const
+/**
+ * Floating bars stay inside the canvas: near its top they flip below the
+ * block instead of covering the designer's header (language, devices, save).
+ */
+function inCanvas(placement: "top" | "top-start") {
+  const stage = typeof document !== "undefined" ? document.querySelector<HTMLElement>(".rc-stage") : null
+  if (!stage) return { ...bubbleOptions, placement }
+  return {
+    ...bubbleOptions,
+    placement,
+    flip: { boundary: stage, padding: 8 },
+    shift: { boundary: stage, padding: 8 },
+  }
+}
 const imageMenuKey = new PluginKey("richPageImage")
 const cardMenuKey = new PluginKey("richPageCards")
+const columnsMenuKey = new PluginKey("richPageColumns")
 
 /**
  * The menu positions itself before React has rendered the bar's contents
@@ -233,25 +258,35 @@ function updateImage(editor: Editor, attrs: Record<string, unknown>) {
 export function ImageToolbar({
   editor,
   onReplace,
+  onCrop,
 }: {
   editor: Editor
   onReplace: () => void
+  onCrop: (src: string) => void
 }) {
   return (
     <BubbleMenu
       editor={editor}
       pluginKey={imageMenuKey}
       appendTo={appendToBody}
-      options={bubbleOptions}
+      options={inCanvas("top")}
       className="z-[70]"
       shouldShow={({ editor: ed, state }) => ed.isEditable && !!selectedImage(state)}
     >
-      <ImageToolbarBody editor={editor} onReplace={onReplace} />
+      <ImageToolbarBody editor={editor} onReplace={onReplace} onCrop={onCrop} />
     </BubbleMenu>
   )
 }
 
-function ImageToolbarBody({ editor, onReplace }: { editor: Editor; onReplace: () => void }) {
+function ImageToolbarBody({
+  editor,
+  onReplace,
+  onCrop,
+}: {
+  editor: Editor
+  onReplace: () => void
+  onCrop: (src: string) => void
+}) {
   useEditorTick(editor)
   const sel = selectedImage(editor.state)
   useRepositionMenu(editor, imageMenuKey, sel ? `${sel.pos}:${sel.node.attrs.layout}` : null)
@@ -302,7 +337,15 @@ function ImageToolbarBody({ editor, onReplace }: { editor: Editor; onReplace: ()
         <Btn label={S.image.replace} onClick={onReplace}>
           <ArrowPathIcon className="size-4" />
         </Btn>
-        <Btn label={S.image.remove} onClick={() => editor.chain().focus().deleteSelection().run()}>
+        <Btn label={S.crop.title} onClick={() => a.src && onCrop(a.src)}>
+          <ScissorsIcon className="size-4" />
+        </Btn>
+        <Btn
+          label={S.image.remove}
+          onClick={() =>
+            confirmDelete(editor.view, S.deletes.image, () => editor.chain().focus().deleteSelection().run())
+          }
+        >
           <TrashIcon className="size-4" />
         </Btn>
       </div>
@@ -366,6 +409,55 @@ function ImageToolbarBody({ editor, onReplace }: { editor: Editor; onReplace: ()
           onChange={(e) => updateImage(editor, { caption: e.target.value })}
         />
       </div>
+
+      <div className={cn(rowClass, "gap-2")}>
+        <label className="flex items-center gap-1.5 text-[11px]">
+          <span className="text-muted-foreground">{S.media.focal}</span>
+          {/* Click in the pad to set the focal point (% from top-start). */}
+          <button
+            type="button"
+            className="border-input relative size-9 rounded border"
+            aria-label={S.media.focal}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              const fx = Math.round(((e.clientX - r.left) / r.width) * 100)
+              const fy = Math.round(((e.clientY - r.top) / r.height) * 100)
+              updateImage(editor, {
+                fx: Math.min(100, Math.max(0, fx)),
+                fy: Math.min(100, Math.max(0, fy)),
+              })
+            }}
+          >
+            <span
+              className="bg-primary absolute size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
+              style={{ left: `${a.fx}%`, top: `${a.fy}%` }}
+            />
+          </button>
+        </label>
+        <label className="flex items-center gap-1 px-1 text-[11px]">
+          <span className="text-muted-foreground">{S.media.rotate}</span>
+          <input
+            type="range"
+            min={-15}
+            max={15}
+            step={1}
+            value={a.rotate}
+            onChange={(e) => updateImage(editor, { rotate: Number(e.target.value) })}
+            className="w-16 accent-current"
+            aria-label={S.media.rotate}
+          />
+          <span className="w-7 tabular-nums">{a.rotate}°</span>
+        </label>
+        <Btn wide label={S.media.border} pressed={a.border} onClick={() => updateImage(editor, { border: !a.border })}>
+          {S.media.border}
+        </Btn>
+        <Btn wide label={S.media.shadow} pressed={a.shadow} onClick={() => updateImage(editor, { shadow: !a.shadow })}>
+          {S.media.shadow}
+        </Btn>
+        <Btn wide label={S.media.lightbox} pressed={a.lightbox} onClick={() => updateImage(editor, { lightbox: !a.lightbox })}>
+          {S.media.lightbox}
+        </Btn>
+      </div>
       {altMissing ? (
         <p className="text-destructive px-1 text-[11px]">{S.image.altRequired}</p>
       ) : null}
@@ -420,7 +512,7 @@ export function CardToolbar({
       editor={editor}
       pluginKey={cardMenuKey}
       appendTo={appendToBody}
-      options={{ ...bubbleOptions, placement: "top-start" }}
+      options={inCanvas("top-start")}
       className="z-[70]"
       getReferencedVirtualElement={() => {
         // Anchor to the card being edited (a whole group can be taller than
@@ -470,13 +562,20 @@ function CardToolbarBody({ editor, onPickImage }: { editor: Editor; onPickImage:
   }
   const removeCard = () => {
     if (ctx.cardPos == null || !ctx.card) return
-    if (ctx.group.childCount <= 1) {
-      view.dispatch(view.state.tr.delete(ctx.groupPos, ctx.groupPos + ctx.group.nodeSize))
-    } else {
-      view.dispatch(view.state.tr.delete(ctx.cardPos, ctx.cardPos + ctx.card.nodeSize))
-    }
-    view.focus()
+    const last = ctx.group.childCount <= 1
+    confirmDelete(view, last ? S.deletes.cards : S.deletes.card, () => {
+      if (last) {
+        view.dispatch(view.state.tr.delete(ctx.groupPos, ctx.groupPos + ctx.group.nodeSize))
+      } else if (ctx.cardPos != null && ctx.card) {
+        view.dispatch(view.state.tr.delete(ctx.cardPos, ctx.cardPos + ctx.card.nodeSize))
+      }
+      view.focus()
+    })
   }
+  const removeGroup = () =>
+    confirmDelete(view, S.deletes.cards, () =>
+      view.dispatch(view.state.tr.delete(ctx.groupPos, ctx.groupPos + ctx.group.nodeSize)),
+    )
   const href = card?.href ?? ""
   const hrefInvalid = !!ctx.card && !!(ctx.card.attrs.href as string | null) && !isSafeHref(ctx.card.attrs.href)
   const altMissing = !!card?.src && !card.decorative && !card.alt.trim()
@@ -555,7 +654,7 @@ function CardToolbarBody({ editor, onPickImage }: { editor: Editor; onPickImage:
         <Btn
           wide
           label={S.cards.removeGroup}
-          onClick={() => view.dispatch(view.state.tr.delete(ctx.groupPos, ctx.groupPos + ctx.group.nodeSize))}
+          onClick={removeGroup}
         >
           {S.cards.removeGroup}
         </Btn>
@@ -597,6 +696,107 @@ function CardToolbarBody({ editor, onPickImage }: { editor: Editor; onPickImage:
       ) : null}
       {hrefInvalid ? <p className="text-destructive px-1 text-[11px]">{S.link.invalid}</p> : null}
       {altMissing ? <p className="text-destructive px-1 text-[11px]">{S.image.altRequired}</p> : null}
+    </div>
+  )
+}
+
+// ============================================================
+// Columns toolbar — count, widths, order on phones, unwrap / delete
+// ============================================================
+
+const TWO_COLUMN_PRESETS = [
+  [50, 50],
+  [33.3, 66.7],
+  [66.7, 33.3],
+  [25, 75],
+  [75, 25],
+]
+
+/** The widths drawn as bars, in the document's own direction. */
+function RatioIcon({ widths, dir }: { widths: number[]; dir: string }) {
+  return (
+    <span className="inline-flex h-3 w-9 gap-[2px]" dir={dir} aria-hidden>
+      {widths.map((w, i) => (
+        <span key={i} className="rounded-[1px] bg-current opacity-60" style={{ flexGrow: w }} />
+      ))}
+    </span>
+  )
+}
+
+export function ColumnsToolbar({ editor }: { editor: Editor }) {
+  return (
+    <BubbleMenu
+      editor={editor}
+      pluginKey={columnsMenuKey}
+      appendTo={appendToBody}
+      options={inCanvas("top-start")}
+      className="z-[70]"
+      getReferencedVirtualElement={() => {
+        const ctx = columnsContext(editor.state)
+        const dom = ctx ? (editor.view.nodeDOM(ctx.pos) as HTMLElement | null) : null
+        if (!dom) return null
+        return { getBoundingClientRect: () => dom.getBoundingClientRect(), getClientRects: () => dom.getClientRects() }
+      }}
+      shouldShow={({ editor: ed, state }) =>
+        ed.isEditable && !selectedImage(state) && !cardContext(state) && !!columnsContext(state)
+      }
+    >
+      <ColumnsToolbarBody editor={editor} />
+    </BubbleMenu>
+  )
+}
+
+function ColumnsToolbarBody({ editor }: { editor: Editor }) {
+  useEditorTick(editor)
+  const ctx = columnsContext(editor.state)
+  useRepositionMenu(editor, columnsMenuKey, ctx ? ctx.pos : null)
+  if (!ctx) return null
+  const { view } = editor
+  const count = ctx.node.childCount
+  const { widths, stack } = ctx.attrs
+  const dir = view.dom.getAttribute("dir") ?? "rtl"
+  const presets = count === 2 ? TWO_COLUMN_PRESETS : [equalColumnWidths(count)]
+  const same = (a: number[], b: number[]) =>
+    a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.15)
+  const countLabel = { 2: S.layout.cols2, 3: S.layout.cols3, 4: S.layout.cols4 } as Record<number, string>
+
+  return (
+    <div className={barClass} dir="rtl">
+      <div className={rowClass}>
+        {[2, 3, 4].map((n) => (
+          <Btn key={n} wide label={countLabel[n]} pressed={count === n} onClick={() => setColumnCount(view, ctx, n)}>
+            {countLabel[n]}
+          </Btn>
+        ))}
+        <Sep />
+        {presets.map((p) => (
+          <Btn
+            key={p.join("-")}
+            wide
+            label={`${S.layout.widths}: ${p.map((w) => `${Math.round(w)}%`).join(" / ")}`}
+            pressed={same(widths, p)}
+            onClick={() => setColumnsAttrs(view, ctx, { widths: p })}
+          >
+            <RatioIcon widths={p} dir={dir} />
+          </Btn>
+        ))}
+      </div>
+      <div className={rowClass}>
+        <span className="text-muted-foreground px-1 text-[11px]">{S.layout.mobileOrder}</span>
+        <Btn wide label={S.layout.mobileNormal} pressed={stack === "normal"} onClick={() => setColumnsAttrs(view, ctx, { stack: "normal" })}>
+          {S.layout.mobileNormal}
+        </Btn>
+        <Btn wide label={S.layout.mobileReverse} pressed={stack === "reverse"} onClick={() => setColumnsAttrs(view, ctx, { stack: "reverse" })}>
+          {S.layout.mobileReverse}
+        </Btn>
+        <Sep />
+        <Btn wide label={S.layout.unwrap} onClick={() => unwrapColumns(view, ctx)}>
+          {S.layout.unwrap}
+        </Btn>
+        <Btn label={S.layout.remove} onClick={() => deleteColumns(view, ctx)}>
+          <TrashIcon className="size-4" />
+        </Btn>
+      </div>
     </div>
   )
 }

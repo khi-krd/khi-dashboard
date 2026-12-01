@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { EditorContent, useEditor, type Editor } from "@tiptap/react"
 import { NodeSelection, Selection } from "@tiptap/pm/state"
 import {
+  ArrowUturnLeftIcon,
   ClockIcon,
   ComputerDesktopIcon,
   DevicePhoneMobileIcon,
@@ -13,6 +14,8 @@ import {
   PencilSquareIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline"
+import { useQueryClient } from "@tanstack/react-query"
+import { isAxiosError } from "axios"
 import { toast } from "sonner"
 
 import { NS } from "@/components/about/about-strings"
@@ -23,6 +26,7 @@ import {
 } from "@/components/about/rich-page/editor-extensions"
 import {
   CardToolbar,
+  ColumnsToolbar,
   ImageToolbar,
 } from "@/components/about/rich-page/floating-toolbars"
 import {
@@ -32,23 +36,36 @@ import {
   type Device,
   type RichLang,
 } from "@/components/about/rich-page/frame"
+import { ColumnsOverlay } from "@/components/about/rich-page/columns-overlay"
 import { ImageOverlay } from "@/components/about/rich-page/image-overlay"
+import {
+  formatServerClock,
+  formatServerTime,
+} from "@/components/about/rich-page/server-time"
 import {
   LinkDialog,
   MainToolbar,
   VideoDialog,
 } from "@/components/about/rich-page/main-toolbar"
 import { VersionsPanel } from "@/components/about/rich-page/versions-panel"
+import { LinksPanel } from "@/components/about/rich-page/links-panel"
+import { MediaLibraryDialog } from "@/components/about/rich-page/media-library-dialog"
+import { CropDialog } from "@/components/about/rich-page/crop-dialog"
 import { Button } from "@/components/ui/button"
-import { useUpdateAbout } from "@/hooks/useAbout"
-import { aboutPatchToPayload } from "@/lib/about-page-data"
+import {
+  useAboutRichDraft,
+  useDiscardAboutRichDraft,
+  usePublishAboutRichDraft,
+} from "@/hooks/useAbout"
+import { aboutKeys } from "@/lib/about-query-keys"
 import { formatCkbDigits } from "@/lib/intl-ckb"
 import { normalizeImageAttrs } from "@/lib/rich-page/schema"
 import { wrapRichPageSections } from "@/lib/rich-page/text"
 import { toastApiError } from "@/lib/toast"
 import { cn } from "@/lib/utils"
+import { getAboutRichDraft, saveAboutRichDraft } from "@/services/aboutService"
 import { uploadMedia } from "@/services/mediaService"
-import type { AboutDto } from "@/types/about"
+import type { AboutDto, AboutRichDraft, AboutRichDraftSave } from "@/types/about"
 
 const S = NS.richPage
 const LANGS: RichLang[] = ["ckb", "ku"]
@@ -58,9 +75,31 @@ const DEVICES: { id: Device; label: string; Icon: typeof ComputerDesktopIcon }[]
   { id: "mobile", label: S.designer.mobile, Icon: DevicePhoneMobileIcon },
 ]
 
-/** Stored document → editor value ("" for none). */
-const storedRich = (about: AboutDto, lang: RichLang) =>
-  (lang === "ckb" ? about.ckbContent?.richBody : about.kmrContent?.richBody) ?? ""
+/** Draft document of one language. */
+const draftOf = (draft: AboutRichDraft, lang: RichLang) =>
+  lang === "ckb" ? draft.richBodyCkb : draft.richBodyKmr
+
+/** Autosave a moment after typing stops, but at least this often while it goes on. */
+const AUTOSAVE_IDLE_MS = 2500
+const AUTOSAVE_MAX_MS = 15000
+const AUTOSAVE_RETRY_MS = 10000
+
+/** The designer's own history entry, about to be removed (see the Back handling). */
+let pendingHistoryBack: number | null = null
+
+type SaveState =
+  | { state: "idle" | "saving" | "error" }
+  | { state: "conflict"; by: string; at: string | null }
+
+/** A 409 from the draft routes: someone saved a newer revision. */
+function conflictOf(err: unknown): { by: string; at: string | null } | null {
+  if (!isAxiosError(err) || err.response?.status !== 409) return null
+  const details = (err.response.data as { details?: Record<string, unknown> } | undefined)?.details ?? {}
+  return {
+    by: typeof details.updatedBy === "string" ? details.updatedBy : "",
+    at: typeof details.updatedAt === "string" ? details.updatedAt : null,
+  }
+}
 
 /** What gets saved: the schema's HTML, or "" for an empty document. */
 const editorValue = (editor: Editor | null) =>
@@ -92,15 +131,51 @@ function findMissingAlt(editor: Editor): number[] {
   return out
 }
 
-export function RichPageDesigner({
-  about,
-  onClose,
-  initialMode = "edit",
-}: {
+type DesignerProps = {
   about: AboutDto
   onClose: () => void
   initialMode?: "edit" | "preview"
-}) {
+}
+
+/**
+ * The designer edits the DRAFT: it autosaves there, and visitors only see it
+ * once it is published. Loads the draft first, then mounts the editors.
+ */
+export function RichPageDesigner(props: DesignerProps) {
+  const draft = useAboutRichDraft(props.about.id ?? 0)
+  // Seed once: later refetches (after publish / discard) must not remount the editors.
+  const [initial, setInitial] = useState<AboutRichDraft | null>(null)
+  if (draft.data && !initial) setInitial(draft.data)
+
+  if (initial) return <DraftDesigner {...props} initialDraft={initial} />
+  return (
+    <div className="bg-muted fixed inset-0 z-50 grid place-items-center" dir="rtl" role="dialog" aria-modal="true" aria-label={S.designer.title}>
+      <div className="bg-background flex flex-col items-center gap-3 rounded-xl border p-6 text-sm shadow-lg">
+        <p className={draft.isError ? "text-destructive" : "text-muted-foreground"} aria-live="polite">
+          {draft.isError ? S.designer.loadFailed : S.designer.loadingDraft}
+        </p>
+        <div className="flex gap-2">
+          {draft.isError ? (
+            <Button type="button" size="sm" onClick={() => void draft.refetch()}>
+              {S.designer.retry}
+            </Button>
+          ) : null}
+          <Button type="button" size="sm" variant="outline" onClick={props.onClose}>
+            {S.designer.close}
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function DraftDesigner({
+  about,
+  onClose,
+  initialMode = "edit",
+  initialDraft,
+}: DesignerProps & { initialDraft: AboutRichDraft }) {
+  const aboutId = about.id ?? 0
   const [lang, setLang] = useState<RichLang>("ckb")
   const [device, setDevice] = useState<Device>("desktop")
   const [mode, setMode] = useState<"edit" | "preview">(initialMode)
@@ -108,15 +183,25 @@ export function RichPageDesigner({
   const [videoOpen, setVideoOpen] = useState(false)
   const [versionsOpen, setVersionsOpen] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const [, setVersion] = useState(0)
-  /** Saved HTML per language — the "no unsaved changes" reference. */
+  const [tick, setVersion] = useState(0)
+  /** Last saved draft HTML per language — the "no unsaved changes" reference. */
   const [baseline, setBaseline] = useState<Record<RichLang, string | null>>({ ckb: null, ku: null })
-  const updateMut = useUpdateAbout()
+  /** Server-side draft state: revision, publish status, who saved last. */
+  const [meta, setMeta] = useState<AboutRichDraft>(initialDraft)
+  const [save, setSave] = useState<SaveState>({ state: "idle" })
+  const queryClient = useQueryClient()
+  const publishMut = usePublishAboutRichDraft(aboutId)
+  const discardMut = useDiscardAboutRichDraft(aboutId)
   const fileRef = useRef<HTMLInputElement>(null)
   /** What the hidden file input is for: insert, replace, or a card at pos. */
   const [filePick, setFilePick] = useState<
     ({ kind: "insert" } | { kind: "replace" } | { kind: "card"; pos: number }) & { at: number }
   >({ kind: "insert", at: 0 })
+  const [mediaOpen, setMediaOpen] = useState(false)
+  const [cropSrc, setCropSrc] = useState<string | null>(null)
+  // Node views ask for "any stored image" via hooks.pickMedia — the pending
+  // callback gets the chosen URL.
+  const [mediaCb, setMediaCb] = useState<((url: string) => void) | null>(null)
   // Open the picker once the request is in state (still inside the click's user activation).
   useLayoutEffect(() => {
     if (filePick.at) fileRef.current?.click()
@@ -138,7 +223,11 @@ export function RichPageDesigner({
   const hooks = useMemo<RichPageEditorHooks>(
     () => ({
       uploadImage,
-      pickCardImage: (pos) => setFilePick({ kind: "card", pos, at: Date.now() }),
+      pickCardImage: (pos) => pickFile("card", pos),
+      pickMedia: (cb) => {
+        setMediaCb(() => cb)
+        setMediaOpen(true)
+      },
       openLinkDialog: () => setLinkOpen(true),
     }),
     [uploadImage],
@@ -150,7 +239,7 @@ export function RichPageDesigner({
   )
   const makeEditor = (l: RichLang) => ({
     extensions: extensions[l],
-    content: wrapRichPageSections(storedRich(about, l)),
+    content: wrapRichPageSections(draftOf(initialDraft, l)),
     immediatelyRender: false,
     editorProps: {
       attributes: { class: "rc-doc", lang: l, dir: LANG_DIR[l], spellcheck: "true" },
@@ -172,14 +261,106 @@ export function RichPageDesigner({
   // Read by window listeners, which outlive a render.
   const dirtyRef = useRef(dirty)
   const onCloseRef = useRef(onClose)
+  /** The newest values for async saves, which outlive the render that started them. */
+  const latest = useRef({ editors, baseline, revision: meta.revision })
   useEffect(() => {
     dirtyRef.current = dirty
     onCloseRef.current = onClose
+    latest.current = { editors, baseline, revision: meta.revision }
   })
 
+  // ── Draft saving ───────────────────────────────────────────────────────────
+  const applyMeta = (next: AboutRichDraft) => {
+    latest.current.revision = next.revision
+    setMeta(next)
+    if (next.versionId != null) void queryClient.invalidateQueries({ queryKey: aboutKeys.versions(aboutId) })
+  }
+
+  /** Re-seed both editors from a draft (restore / discard / reload). */
+  const reseed = (next: AboutRichDraft, only: RichLang[] = LANGS) => {
+    const values: Partial<Record<RichLang, string>> = {}
+    for (const l of only) {
+      const ed = latest.current.editors[l]
+      if (!ed) continue
+      ed.commands.setContent(wrapRichPageSections(draftOf(next, l)))
+      // The new HTML is the truth now — undo must not walk back into the old draft.
+      ;(ed.commands as { clearHistory?: () => boolean }).clearHistory?.()
+      values[l] = editorValue(ed)
+    }
+    setBaseline((b) => ({ ...b, ...values }))
+    applyMeta(next)
+  }
+
+  const inFlight = useRef<Promise<AboutRichDraft | null> | null>(null)
+  /**
+   * Sends the languages that changed since the last save. One request at a
+   * time; a call made meanwhile waits and then sends whatever is newer.
+   * Resolves to the saved draft, or null (failed / conflict).
+   */
+  const persist = async (opts: { checkpoint?: boolean; overwrite?: boolean } = {}) => {
+    while (inFlight.current) await inFlight.current
+    const run = (async (): Promise<AboutRichDraft | null> => {
+      const { editors: eds, baseline: base, revision } = latest.current
+      const body: AboutRichDraftSave = { baseRevision: revision, ...opts }
+      const sent: Partial<Record<RichLang, string>> = {}
+      for (const l of LANGS) {
+        const value = editorValue(eds[l])
+        if (eds[l] && base[l] != null && value !== base[l]) sent[l] = value
+      }
+      if (sent.ckb != null) body.richBodyCkb = sent.ckb
+      if (sent.ku != null) body.richBodyKmr = sent.ku
+      if (!opts.checkpoint && sent.ckb == null && sent.ku == null) return null
+      setSave({ state: "saving" })
+      try {
+        const res = await saveAboutRichDraft(aboutId, body)
+        setBaseline((b) => ({ ...b, ...sent }))
+        applyMeta(res)
+        setSave({ state: "idle" })
+        return res
+      } catch (err) {
+        const conflict = conflictOf(err)
+        setSave(conflict ? { state: "conflict", ...conflict } : { state: "error" })
+        // Autosave failures show in the status line and retry; an explicit save says so.
+        if (!conflict && opts.checkpoint) toastApiError(err, S.designer.saveFailed)
+        return null
+      }
+    })()
+    inFlight.current = run
+    try {
+      return await run
+    } finally {
+      if (inFlight.current === run) inFlight.current = null
+    }
+  }
+  const persistRef = useRef(persist)
+  useEffect(() => {
+    persistRef.current = persist
+  })
+
+  // Autosave: shortly after typing stops, and regularly while it goes on.
+  const firstDirtyAt = useRef<number | null>(null)
+  useEffect(() => {
+    if (!dirty) {
+      firstDirtyAt.current = null
+      return
+    }
+    if (save.state === "conflict" || save.state === "saving") return
+    const now = Date.now()
+    firstDirtyAt.current ??= now
+    const wait =
+      save.state === "error"
+        ? AUTOSAVE_RETRY_MS
+        : Math.min(AUTOSAVE_IDLE_MS, Math.max(0, firstDirtyAt.current + AUTOSAVE_MAX_MS - now))
+    const timer = window.setTimeout(() => {
+      firstDirtyAt.current = null
+      void persistRef.current()
+    }, wait)
+    return () => window.clearTimeout(timer)
+  }, [dirty, tick, save.state])
+
   // ── Leaving with unsaved changes ───────────────────────────────────────────
-  const requestClose = () => {
-    if (dirty && !window.confirm(S.designer.leaveConfirm)) return
+  const requestClose = async () => {
+    if (dirty && !(await persist()) && !window.confirm(S.designer.leaveConfirm)) return
     onClose()
   }
 
@@ -192,7 +373,14 @@ export function RichPageDesigner({
     window.addEventListener("beforeunload", beforeUnload)
     // Browser Back closes the designer first (and asks when there are edits).
     // Next's own history state is kept so the router treats it as a no-op.
-    window.history.pushState({ ...(window.history.state ?? {}), rcDesigner: true }, "")
+    // A remount right after an unmount (React StrictMode in development) keeps
+    // the entry instead of going back — that Back would close the designer.
+    if (pendingHistoryBack != null) {
+      window.clearTimeout(pendingHistoryBack)
+      pendingHistoryBack = null
+    } else {
+      window.history.pushState({ ...(window.history.state ?? {}), rcDesigner: true }, "")
+    }
     let closedByBack = false
     const onPop = () => {
       if (dirtyRef.current && !window.confirm(S.designer.leaveConfirm)) {
@@ -209,29 +397,29 @@ export function RichPageDesigner({
       window.removeEventListener("beforeunload", beforeUnload)
       window.removeEventListener("popstate", onPop)
       document.body.style.overflow = prevOverflow
-      if (!closedByBack && window.history.state?.rcDesigner) window.history.back()
+      if (!closedByBack && window.history.state?.rcDesigner) {
+        pendingHistoryBack = window.setTimeout(() => {
+          pendingHistoryBack = null
+          window.history.back()
+        }, 0)
+      }
     }
   }, [])
 
-  // ── Files: insert / replace / card image ───────────────────────────────────
-  const pickFile = (kind: "insert" | "replace") => setFilePick({ kind, at: Date.now() })
+  // ── Files: insert / replace / card image — via the media library ───────────
+  const pickFile = (kind: "insert" | "replace" | "card", pos?: number) => {
+    setFilePick(kind === "card" ? { kind, pos: pos ?? 0, at: 0 } : { kind, at: 0 })
+    setMediaOpen(true)
+  }
 
-  const onFile = async (file: File | undefined) => {
+  /** Shared tail of onFile: put `media` (a stored URL + optional size) at the target. */
+  const applyMedia = (
+    target: typeof filePick,
+    media: { src: string; naturalWidth: number | null; naturalHeight: number | null },
+  ) => {
     const ed = editor
-    if (!file || !ed) return
-    if (!file.type.startsWith("image/")) {
-      toast.error(S.image.uploadFailed)
-      return
-    }
-    const target = filePick
-    let res: Awaited<ReturnType<typeof uploadImage>>
-    try {
-      res = await uploadImage(file)
-    } catch {
-      return
-    }
+    if (!ed) return
     const { view } = ed
-    const media = { src: res.src, naturalWidth: res.width ?? null, naturalHeight: res.height ?? null }
     if (target.kind === "card") {
       const node = view.state.doc.nodeAt(target.pos)
       if (node?.type.name !== "card") return
@@ -253,58 +441,114 @@ export function RichPageDesigner({
     view.focus()
   }
 
-  // ── Save / publish ─────────────────────────────────────────────────────────
-  const save = async (publish?: boolean) => {
-    if (!about.id) return
+  const onFile = async (file: File | undefined) => {
+    const ed = editor
+    if (!file || !ed) return
+    if (!file.type.startsWith("image/")) {
+      toast.error(S.image.uploadFailed)
+      return
+    }
+    const target = filePick
+    let res: Awaited<ReturnType<typeof uploadImage>>
+    try {
+      res = await uploadImage(file)
+    } catch {
+      return
+    }
+    applyMedia(target, { src: res.src, naturalWidth: res.width ?? null, naturalHeight: res.height ?? null })
+  }
+
+  // ── Save draft / publish / discard ─────────────────────────────────────────
+  /** Publishing needs a description on every picture; selects the first one missing. */
+  const altComplete = () => {
     for (const l of LANGS) {
       const ed = editors[l]
       if (!ed) continue
       const missing = findMissingAlt(ed)
-      if (missing.length) {
-        setLang(l)
-        setMode("edit")
-        toast.error(S.designer.altMissing(formatCkbDigits(missing.length)))
-        const pos = missing[0]
-        const node = ed.state.doc.nodeAt(pos)
-        const sel =
-          node?.type.name === "pageImage"
-            ? NodeSelection.create(ed.state.doc, pos)
-            : Selection.near(ed.state.doc.resolve(pos + 2))
-        ed.view.dispatch(ed.state.tr.setSelection(sel).scrollIntoView())
-        ed.view.focus()
-        return
-      }
+      if (!missing.length) continue
+      setLang(l)
+      setMode("edit")
+      toast.error(S.designer.altMissing(formatCkbDigits(missing.length)))
+      const pos = missing[0]
+      const node = ed.state.doc.nodeAt(pos)
+      const sel =
+        node?.type.name === "pageImage"
+          ? NodeSelection.create(ed.state.doc, pos)
+          : Selection.near(ed.state.doc.resolve(pos + 2))
+      ed.view.dispatch(ed.state.tr.setSelection(sel).scrollIntoView())
+      ed.view.focus()
+      return false
     }
-    const values = { ckb: editorValue(ckbEditor), ku: editorValue(kuEditor) }
-    const base = aboutPatchToPayload(about, {})
+    return true
+  }
+
+  const saveDraft = async () => {
+    const res = await persist({ checkpoint: true })
+    if (res) toast(res.versionId != null ? S.designer.draftVersionSaved : S.designer.saved)
+  }
+
+  const publish = async () => {
+    if (!altComplete() || !window.confirm(S.designer.publishConfirm)) return
+    if (dirty && !(await persist())) {
+      toast.error(S.designer.saveFailed)
+      return
+    }
     try {
-      await updateMut.mutateAsync({
-        id: about.id,
-        payload: {
-          ...base,
-          ckbContent: { ...base.ckbContent, richBody: values.ckb },
-          kmrContent: { ...base.kmrContent, richBody: values.ku },
-          ...(publish ? { richPublished: true } : {}),
-        },
-      })
-      setBaseline(values)
-      toast(publish ? S.publishedToast : S.designer.saved)
+      applyMeta(await publishMut.mutateAsync(latest.current.revision))
+      toast(S.designer.published)
+    } catch (err) {
+      const conflict = conflictOf(err)
+      if (conflict) setSave({ state: "conflict", ...conflict })
+      else toastApiError(err, S.designer.publishFailed)
+    }
+  }
+
+  const discard = async () => {
+    if (!window.confirm(S.designer.discardConfirm)) return
+    // Unsaved edits belong to the draft being discarded — save them so the history keeps them.
+    if (dirty && !(await persist())) {
+      toast.error(S.designer.saveFailed)
+      return
+    }
+    try {
+      reseed(await discardMut.mutateAsync(latest.current.revision))
+      toast(S.designer.discarded)
+    } catch (err) {
+      const conflict = conflictOf(err)
+      if (conflict) setSave({ state: "conflict", ...conflict })
+      else toastApiError(err, S.designer.discardFailed)
+    }
+  }
+
+  // ── Conflict: another tab / admin saved a newer draft ─────────────────────
+  const loadLatest = async () => {
+    if (dirty && !window.confirm(S.designer.conflictLoadConfirm)) return
+    try {
+      reseed(await getAboutRichDraft(aboutId))
+      setSave({ state: "idle" })
+    } catch (err) {
+      toastApiError(err, S.designer.loadFailed)
+    }
+  }
+
+  const keepMine = async () => {
+    try {
+      const fresh = await getAboutRichDraft(aboutId)
+      latest.current.revision = fresh.revision
+      // Only my changed languages are sent; the newer draft is kept as a version first.
+      const res = await persist({ checkpoint: true, overwrite: true })
+      if (!res) return
+      // A language I did not touch now shows what the other side saved.
+      reseed(res, LANGS.filter((l) => editorValue(editors[l]) !== draftOf(res, l) && !dirtyLangs.includes(l)))
+      toast(S.designer.conflictKept)
     } catch (err) {
       toastApiError(err, S.designer.saveFailed)
     }
   }
 
-  // ── Version restore: swap both documents for the restored snapshot ────────
-  const handleRestored = (dto: AboutDto) => {
-    for (const l of LANGS) {
-      const ed = editors[l]
-      if (!ed) continue
-      ed.commands.setContent(wrapRichPageSections(storedRich(dto, l) || ""))
-      // The restored HTML is the new truth — the undo trail to the old
-      // document would restore pre-restore content and confuse the diff.
-      ;(ed.commands as { clearHistory?: () => boolean }).clearHistory?.()
-      setBaseline((b) => ({ ...b, [l]: editorValue(ed) }))
-    }
+  // ── Version restore: the restored snapshot is now the draft ───────────────
+  const handleRestored = (next: AboutRichDraft) => {
+    reseed(next)
     setVersionsOpen(false)
   }
 
@@ -313,14 +557,26 @@ export function RichPageDesigner({
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault()
-        void save()
+        void saveDraft()
       }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   })
 
-  const saving = updateMut.isPending
+  const busy = save.state === "saving" || publishMut.isPending || discardMut.isPending
+  const hasUnpublished = meta.unpublishedChanges || dirty
+  const statusText = uploading
+    ? S.image.uploading
+    : save.state === "saving"
+      ? S.designer.saving
+      : save.state === "error"
+        ? S.designer.autosaveRetry
+        : dirty
+          ? S.designer.unsaved
+          : meta.updatedAt
+            ? S.designer.autosaved(formatServerClock(meta.updatedAt))
+            : S.designer.allSaved
 
   return (
     <div
@@ -390,21 +646,42 @@ export function RichPageDesigner({
           ))}
         </div>
 
-        <span className={cn("text-xs", dirty ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")} aria-live="polite">
-          {uploading ? S.image.uploading : dirty ? S.designer.unsaved : S.designer.allSaved}
+        <span
+          className={cn(
+            "text-xs",
+            save.state === "error"
+              ? "text-destructive"
+              : dirty
+                ? "text-amber-600 dark:text-amber-400"
+                : "text-muted-foreground",
+          )}
+          aria-live="polite"
+        >
+          {statusText}
         </span>
 
         <div className="ms-auto flex items-center gap-2">
           <span
             className={cn(
               "rounded-full border px-2 py-0.5 text-[11px]",
-              about.richPublished
+              meta.richPublished
                 ? "border-emerald-500/40 text-emerald-700 dark:text-emerald-400"
                 : "text-muted-foreground",
             )}
           >
-            {about.richPublished ? S.published : S.notPublished}
+            {meta.richPublished ? S.published : S.notPublished}
           </span>
+          {meta.richPublished ? (
+            <span
+              className={cn(
+                "rounded-full border px-2 py-0.5 text-[11px]",
+                hasUnpublished ? "border-amber-500/40 text-amber-700 dark:text-amber-400" : "text-muted-foreground",
+              )}
+            >
+              {hasUnpublished ? S.designer.unpublishedChanges : S.designer.sameAsSite}
+            </span>
+          ) : null}
+          {editor ? <LinksPanel editor={editor} /> : null}
           <Button
             type="button"
             variant="outline"
@@ -415,25 +692,55 @@ export function RichPageDesigner({
           >
             <ClockIcon className="size-4" />
           </Button>
-          <Button type="button" variant="outline" disabled={saving} onClick={() => void save()}>
-            {saving ? S.designer.saving : S.designer.save}
-          </Button>
-          {!about.richPublished ? (
-            <Button
-              type="button"
-              disabled={saving}
-              onClick={() => {
-                if (window.confirm(S.publishConfirm)) void save(true)
-              }}
-            >
-              {S.designer.saveAndPublish}
+          {meta.unpublishedChanges && meta.richPublished ? (
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => void discard()}>
+              <ArrowUturnLeftIcon className="size-4" />
+              <span className="hidden lg:inline">{S.designer.discard}</span>
             </Button>
           ) : null}
-          <Button type="button" variant="ghost" size="icon" aria-label={S.designer.close} title={S.designer.close} onClick={requestClose}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            title={S.designer.saveDraftTitle}
+            onClick={() => void saveDraft()}
+          >
+            {save.state === "saving" ? S.designer.saving : S.designer.saveDraft}
+          </Button>
+          <Button
+            type="button"
+            disabled={busy || save.state === "conflict" || (meta.richPublished && !hasUnpublished)}
+            onClick={() => void publish()}
+          >
+            {S.designer.publish}
+          </Button>
+          <Button type="button" variant="ghost" size="icon" aria-label={S.designer.close} title={S.designer.close} onClick={() => void requestClose()}>
             <XMarkIcon className="size-5" />
           </Button>
         </div>
       </header>
+
+      {save.state === "conflict" ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-3 border-b border-amber-500/40 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+        >
+          <span className="font-medium">{S.designer.conflict}</span>
+          {save.by || save.at ? (
+            <span className="text-xs opacity-80">
+              {S.designer.conflictBy(save.by || S.versions.byUnknown, formatServerTime(save.at))}
+            </span>
+          ) : null}
+          <div className="ms-auto flex gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => void loadLatest()}>
+              {S.designer.conflictLoad}
+            </Button>
+            <Button type="button" size="sm" onClick={() => void keepMine()}>
+              {S.designer.conflictKeep}
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {mode === "edit" && editor ? (
         <MainToolbar
@@ -456,7 +763,14 @@ export function RichPageDesigner({
           <DeviceFrame
             device={device}
             className="rc-editor-frame"
-            overlay={editor ? <ImageOverlay key={lang} editor={editor} /> : null}
+            overlay={
+              editor ? (
+                <>
+                  <ColumnsOverlay key={`${lang}-cols`} editor={editor} />
+                  <ImageOverlay key={lang} editor={editor} />
+                </>
+              ) : null
+            }
           >
             {LANGS.map((l) => (
               <div key={l} hidden={l !== lang}>
@@ -469,8 +783,13 @@ export function RichPageDesigner({
 
       {editor && mode === "edit" ? (
         <>
-          <ImageToolbar editor={editor} onReplace={() => pickFile("replace")} />
+          <ImageToolbar
+            editor={editor}
+            onReplace={() => pickFile("replace")}
+            onCrop={(src) => setCropSrc(src)}
+          />
           <CardToolbar editor={editor} onPickImage={(pos) => hooks.pickCardImage(pos)} />
+          <ColumnsToolbar editor={editor} />
           <LinkDialog editor={editor} open={linkOpen} onOpenChange={setLinkOpen} />
           <VideoDialog editor={editor} open={videoOpen} onOpenChange={setVideoOpen} />
         </>
@@ -478,9 +797,10 @@ export function RichPageDesigner({
 
       {versionsOpen ? (
         <VersionsPanel
-          about={about}
+          aboutId={aboutId}
           lang={lang}
           currentHtml={editorValue(editor)}
+          beforeRestore={async () => !dirty || (await persist()) != null}
           onClose={() => setVersionsOpen(false)}
           onRestored={handleRestored}
         />
@@ -494,6 +814,47 @@ export function RichPageDesigner({
         onChange={(e) => {
           void onFile(e.target.files?.[0])
           e.target.value = ""
+        }}
+      />
+
+      {cropSrc ? (
+        <CropDialog
+          src={cropSrc}
+          open={!!cropSrc}
+          onOpenChange={(o) => !o && setCropSrc(null)}
+          onDone={(file) => {
+            setCropSrc(null)
+            void (async () => {
+              const res = await uploadImage(file)
+              applyMedia(
+                { kind: "replace", at: 0 },
+                { src: res.src, naturalWidth: res.width ?? null, naturalHeight: res.height ?? null },
+              )
+            })()
+          }}
+        />
+      ) : null}
+
+      <MediaLibraryDialog
+        open={mediaOpen}
+        onOpenChange={(o) => {
+          setMediaOpen(o)
+          if (!o) setMediaCb(null)
+        }}
+        onUpload={() => {
+          // Same target, but now the OS picker runs the upload path.
+          setFilePick((p) => ({ ...p, at: Date.now() }))
+          setMediaOpen(false)
+        }}
+        onPick={(url) => {
+          const cb = mediaCb
+          setMediaCb(null)
+          setMediaOpen(false)
+          if (cb) {
+            cb(url)
+          } else {
+            applyMedia(filePick, { src: url, naturalWidth: null, naturalHeight: null })
+          }
         }}
       />
     </div>
