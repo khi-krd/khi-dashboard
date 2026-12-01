@@ -155,3 +155,17 @@ export function isRichPageEmpty(html: string | null | undefined): boolean {
 	if (/<(img|iframe)\b/i.test(html)) return false;
 	return htmlToText(html).length === 0;
 }
+
+/**
+ * The page is a list of `.rc-sec` sections. Documents written before sections
+ * existed are one flat flow — this wraps them into a single text section so
+ * the schema (doc = pageSection+), the editor and the page all see the same
+ * shape. The stored HTML itself is never rewritten: the wrap happens at load
+ * time and the next save simply stores the wrapped form.
+ */
+export function wrapRichPageSections(html: string | null | undefined): string {
+	const trimmed = html?.trim() ?? "";
+	if (!trimmed) return "";
+	if (/<section\b[^>]*\brc-sec\b/i.test(trimmed)) return trimmed;
+	return `<section class="rc-sec"><div class="rc-sec-body">${trimmed}</div></section>`;
+}

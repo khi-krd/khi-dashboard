@@ -48,26 +48,107 @@
 	color: var(--rc-fg);
 }
 
-/* ---- Page shell: gutters + vertical padding (mirrors the About sections) */
+/* ---- Page shell: horizontal gutters only — vertical rhythm belongs to the
+   sections, which also bleed past the gutter to paint edge-to-edge. ------- */
 .rc-shell {
 	--rc-gutter: 1rem;
-	padding: 2.5rem var(--rc-gutter) 3.5rem;
+	padding: 0 var(--rc-gutter);
 }
 @container rc (min-width: 40rem) {
 	.rc-shell {
 		--rc-gutter: 1.5rem;
-		padding-block: 3.5rem 4.5rem;
 	}
 }
 @container rc (min-width: 64rem) {
 	.rc-shell {
 		--rc-gutter: 2.5rem;
-		padding-block: 4rem 5rem;
 	}
 }
 @container rc (min-width: 80rem) {
 	.rc-shell {
 		--rc-gutter: 3rem;
+	}
+}
+
+/* ---- Sections -----------------------------------------------------------
+   .rc-doc holds only .rc-sec children. Each section spans the full viewport
+   width (negative gutter margin), owns its padding + background, and its
+   .rc-sec-body carries the inner measure (reading / wide / full). -------- */
+.rc-doc > .rc-sec {
+	margin-block: 0;
+}
+
+.rc-sec {
+	--inner: var(--rc-measure);
+	--bgc: var(--rc-surface);
+	--bg2: var(--rc-sunken);
+	--bgoc: #000000;
+	--bgo: 0;
+	position: relative;
+	margin-inline: calc(-1 * var(--rc-gutter, 1rem));
+	padding-block: var(--pt, 3rem) var(--pb, 3rem);
+	min-height: var(--minh, auto);
+}
+.rc-sec[data-width="wide"] {
+	--inner: var(--rc-wide);
+}
+.rc-sec[data-width="full"] {
+	--inner: none;
+}
+
+.rc-sec[data-bg="site"] {
+	background-color: var(--rc-sunken);
+}
+.rc-sec[data-bg="color"] {
+	background-color: var(--bgc);
+}
+.rc-sec[data-bg="gradient"] {
+	background-image: linear-gradient(135deg, var(--bgc), var(--bg2));
+}
+.rc-sec[data-bg="image"] {
+	background-image: var(--bgimg);
+	background-size: cover;
+	background-position: center;
+}
+/* Overlay — only painted when the admin set an overlay colour. */
+.rc-sec[data-bg="image"]::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background-color: var(--bgoc);
+	opacity: var(--bgo);
+	pointer-events: none;
+}
+.rc-sec[data-bg="image"] > .rc-sec-body {
+	position: relative;
+}
+
+.rc-sec-body {
+	max-inline-size: var(--inner);
+	margin-inline: auto;
+	padding-inline: var(--rc-gutter, 1rem);
+}
+/* Floats never run past the section's end. */
+.rc-sec-body::after {
+	content: "";
+	display: block;
+	clear: both;
+}
+
+/* Per-device visibility. */
+@container rc (max-width: 39.999rem) {
+	.rc-sec[data-hide~="mobile"] {
+		display: none;
+	}
+}
+@container rc (min-width: 40rem) and (max-width: 63.999rem) {
+	.rc-sec[data-hide~="tablet"] {
+		display: none;
+	}
+}
+@container rc (min-width: 64rem) {
+	.rc-sec[data-hide~="desktop"] {
+		display: none;
 	}
 }
 
@@ -78,8 +159,6 @@
 	position: relative;
 	/* Behind-text images (z-index:-1) paint above the page, under the text. */
 	isolation: isolate;
-	max-inline-size: var(--rc-measure);
-	margin-inline: auto;
 	font-family: var(--rc-font-body);
 	font-size: var(--rc-text-body);
 	font-weight: 400;
@@ -115,17 +194,10 @@
 	font-family: inherit;
 	font-feature-settings: inherit;
 }
-/* Floats never run past the end of the document. */
-.rc-doc::after {
-	content: "";
-	display: block;
-	clear: both;
-}
-
-.rc-doc > * {
+.rc-sec-body > * {
 	margin-block: 0;
 }
-.rc-doc > * + * {
+.rc-sec-body > * + * {
 	margin-block-start: 1.1em;
 }
 
@@ -140,7 +212,7 @@
 	hyphens: auto;
 	-webkit-hyphens: auto;
 }
-.rc-doc > * + p {
+.rc-sec-body > * + p {
 	margin-block-start: 1.1em;
 }
 /* Empty paragraphs are blank lines — keep their height. */
@@ -157,7 +229,7 @@
 	text-wrap: balance;
 	letter-spacing: normal;
 }
-.rc-viewport .rc-doc > :first-child:is(h2, h3) {
+.rc-viewport .rc-sec-body > :first-child:is(h2, h3) {
 	margin-block-start: 0;
 }
 .rc-viewport .rc-doc h2 {

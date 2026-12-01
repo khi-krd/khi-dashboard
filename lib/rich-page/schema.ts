@@ -100,6 +100,43 @@ export const VIDEO_PROVIDERS = ["youtube", "vimeo"] as const;
 export type VideoProvider = (typeof VIDEO_PROVIDERS)[number];
 
 // ============================================================
+// Sections — the page is a list of them ("text" now, "free" reserved)
+// ============================================================
+
+export const SECTION_KINDS = ["text", "free"] as const;
+export type SectionKind = (typeof SECTION_KINDS)[number];
+
+export const SECTION_WIDTHS = ["reading", "wide", "full"] as const;
+export type SectionWidth = (typeof SECTION_WIDTHS)[number];
+
+/** Padding scale → rem (the values in --pt / --pb). */
+export const SECTION_PADS = ["s", "m", "l", "xl"] as const;
+export type SectionPad = (typeof SECTION_PADS)[number];
+export const SECTION_PAD_REM: Record<SectionPad, number> = {
+	s: 1.5,
+	m: 3,
+	l: 5,
+	xl: 7.5,
+};
+
+/**
+ * Background kinds. "site" is the site's band colour token; "color" uses
+ * --bgc; "gradient" --bgc → --bg2; "image" paints --bgimg under an optional
+ * overlay (--bgoc at --bgo).
+ */
+export const SECTION_BGS = [
+	"none",
+	"site",
+	"color",
+	"gradient",
+	"image",
+] as const;
+export type SectionBg = (typeof SECTION_BGS)[number];
+
+export const SECTION_HIDES = ["desktop", "tablet", "mobile"] as const;
+export type SectionHide = (typeof SECTION_HIDES)[number];
+
+// ============================================================
 // Value helpers
 // ============================================================
 
@@ -222,6 +259,218 @@ export function videoEmbedSrc(provider: VideoProvider, id: string): string {
 	return provider === "vimeo"
 		? `https://player.vimeo.com/video/${id}`
 		: `https://www.youtube-nocookie.com/embed/${id}`;
+}
+
+// ============================================================
+// Section attributes → stored HTML
+// ============================================================
+
+export type SectionAttrs = {
+	kind: SectionKind;
+	width: SectionWidth;
+	padTop: SectionPad;
+	padBot: SectionPad;
+	bg: SectionBg;
+	/** Custom background / gradient start / overlay colour (hex or rgb()). */
+	bgColor: string;
+	bgColor2: string;
+	bgImage: string | null;
+	bgOverlay: string;
+	/** Overlay strength, percent. */
+	bgOpacity: number;
+	/** Minimum height in vh; 0 = unset. */
+	minH: number;
+	anchor: string;
+	hide: SectionHide[];
+};
+
+export const DEFAULT_SECTION_ATTRS: SectionAttrs = {
+	kind: "text",
+	width: "reading",
+	padTop: "m",
+	padBot: "m",
+	bg: "none",
+	bgColor: "",
+	bgColor2: "",
+	bgImage: null,
+	bgOverlay: "",
+	bgOpacity: 60,
+	minH: 0,
+	anchor: "",
+	hide: [],
+};
+
+const COLOR_VALUE =
+	/^(?:#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*(?:,\s*(?:0|1|0?\.\d+)\s*)?\))$/i;
+const ANCHOR_VALUE = /^[a-zA-Z][a-zA-Z0-9_-]{0,59}$/;
+
+const colorOrEmpty = (v: unknown) =>
+	typeof v === "string" && COLOR_VALUE.test(v.trim()) ? v.trim() : "";
+
+export function normalizeSectionAttrs(
+	raw: Partial<Record<string, unknown>>,
+): SectionAttrs {
+	const hides = String(raw.hide ?? "")
+		.split(/[\s,]+/)
+		.filter((h): h is SectionHide =>
+			(SECTION_HIDES as readonly string[]).includes(h),
+		);
+	return {
+		kind: oneOf(raw.kind, SECTION_KINDS, "text"),
+		width: oneOf(raw.width, SECTION_WIDTHS, "reading"),
+		padTop: oneOf(raw.padTop, SECTION_PADS, "m"),
+		padBot: oneOf(raw.padBot, SECTION_PADS, "m"),
+		bg: oneOf(raw.bg, SECTION_BGS, "none"),
+		bgColor: colorOrEmpty(raw.bgColor),
+		bgColor2: colorOrEmpty(raw.bgColor2),
+		bgImage: isSafeImageSrc(raw.bgImage) ? String(raw.bgImage).trim() : null,
+		bgOverlay: colorOrEmpty(raw.bgOverlay),
+		bgOpacity: clampNumber(raw.bgOpacity, 0, 90, 60, 0),
+		minH: clampNumber(raw.minH, 0, 100, 0, 0),
+		anchor:
+			typeof raw.anchor === "string" && ANCHOR_VALUE.test(raw.anchor.trim())
+				? raw.anchor.trim()
+				: "",
+		hide: [...new Set(hides)],
+	};
+}
+
+/** Canonical style for a section — custom props only, rebuilt from data-*. */
+export function sectionStyle(a: SectionAttrs): string {
+	const parts = [
+		`--pt: ${num(SECTION_PAD_REM[a.padTop])}rem;`,
+		`--pb: ${num(SECTION_PAD_REM[a.padBot])}rem;`,
+	];
+	if (
+		a.bg === "color" ||
+		a.bg === "gradient" ||
+		(a.bg === "image" && a.bgOverlay)
+	) {
+		parts.push(`--bgc: ${a.bgColor || a.bgOverlay};`);
+	}
+	if (a.bg === "gradient" && a.bgColor2) parts.push(`--bg2: ${a.bgColor2};`);
+	if (a.bg === "image" && a.bgImage) {
+		parts.push(`--bgimg: url("${a.bgImage}");`);
+		if (a.bgOverlay)
+			parts.push(
+				`--bgo: ${num(a.bgOpacity / 100)};`,
+				`--bgoc: ${a.bgOverlay};`,
+			);
+	}
+	if (a.minH > 0) parts.push(`--minh: ${num(a.minH)}vh;`);
+	return parts.join(" ");
+}
+
+/** `<section>` attributes, in a fixed order (data-* only, no style key). */
+export function sectionWrapperAttrs(a: SectionAttrs): Record<string, string> {
+	const out: Record<string, string> = {
+		class: "rc-sec",
+		"data-kind": a.kind,
+		"data-width": a.width,
+		"data-pad-top": a.padTop,
+		"data-pad-bot": a.padBot,
+		"data-bg": a.bg,
+	};
+	if (a.bg === "color" || a.bg === "gradient") {
+		if (a.bgColor) out["data-bg-color"] = a.bgColor;
+		if (a.bg === "gradient" && a.bgColor2) out["data-bg-color2"] = a.bgColor2;
+	}
+	if (a.bg === "image") {
+		if (a.bgImage) out["data-bg-image"] = a.bgImage;
+		if (a.bgOverlay) {
+			out["data-bg-overlay"] = a.bgOverlay;
+			out["data-bg-opacity"] = num(a.bgOpacity);
+		}
+	}
+	if (a.minH > 0) out["data-min-h"] = num(a.minH);
+	if (a.anchor) out.id = a.anchor;
+	if (a.hide.length) out["data-hide"] = a.hide.join(" ");
+	out.style = sectionStyle(a);
+	return out;
+}
+
+export const PageSection = Node.create({
+	name: "pageSection",
+	content: "block+",
+	isolating: true,
+	defining: true,
+	selectable: true,
+	draggable: true,
+
+	addAttributes() {
+		return Object.fromEntries(
+			Object.entries(DEFAULT_SECTION_ATTRS).map(([key, value]) => [
+				key,
+				attr(value),
+			]),
+		);
+	},
+
+	parseHTML() {
+		const getAttrs = (element: HTMLElement) =>
+			normalizeSectionAttrs({
+				kind: element.getAttribute("data-kind"),
+				width: element.getAttribute("data-width"),
+				padTop: element.getAttribute("data-pad-top"),
+				padBot: element.getAttribute("data-pad-bot"),
+				bg: element.getAttribute("data-bg"),
+				bgColor: element.getAttribute("data-bg-color"),
+				bgColor2: element.getAttribute("data-bg-color2"),
+				bgImage: element.getAttribute("data-bg-image"),
+				bgOverlay: element.getAttribute("data-bg-overlay"),
+				bgOpacity: element.getAttribute("data-bg-opacity"),
+				minH: element.getAttribute("data-min-h"),
+				anchor: element.getAttribute("id"),
+				hide: element.getAttribute("data-hide"),
+			});
+		return [
+			{ tag: "section.rc-sec", contentElement: ".rc-sec-body", getAttrs },
+			// A section without the body wrapper still keeps its children.
+			{ tag: "section.rc-sec", getAttrs },
+		];
+	},
+
+	renderHTML({ node }) {
+		const a = normalizeSectionAttrs(node.attrs);
+		return [
+			"section",
+			sectionWrapperAttrs(a),
+			["div", { class: "rc-sec-body" }, 0],
+		];
+	},
+
+	addCommands() {
+		return {
+			insertPageSection:
+				(pos) =>
+				({ commands }) =>
+					commands.insertContentAt(pos, {
+						type: this.name,
+						attrs: { ...DEFAULT_SECTION_ATTRS },
+						content: [{ type: "paragraph" }],
+					}),
+		};
+	},
+});
+
+/**
+ * The document is a list of sections: `pageSection+`. Legacy flat documents
+ * are wrapped into one text section on load (`wrapRichPageSections`), so no
+ * stored HTML needs migrating.
+ */
+export const RichPageDocument = Node.create({
+	name: "doc",
+	topNode: true,
+	content: "pageSection+",
+});
+
+declare module "@tiptap/core" {
+	interface Commands<ReturnType> {
+		pageSection: {
+			/** Insert a fresh text section after the section holding `pos`. */
+			insertPageSection: (pos: number) => ReturnType;
+		};
+	}
 }
 
 // ============================================================
@@ -921,7 +1170,12 @@ export const RICH_PAGE_HEADING_LEVELS = [2, 3] as const;
 
 export function createRichPageExtensions(): AnyExtension[] {
 	return [
+		RichPageDocument,
+		PageSection,
 		StarterKit.configure({
+			// The document's own node (content "pageSection+") replaces the
+			// starter one — both are named "doc", so the starter one must go.
+			document: false,
 			heading: { levels: [...RICH_PAGE_HEADING_LEVELS] },
 			code: false,
 			codeBlock: false,
@@ -951,6 +1205,8 @@ export function createRichPageExtensions(): AnyExtension[] {
 
 /** Lookup used by tests and the sanitizers' docs — every class the schema emits. */
 export const RICH_PAGE_CLASSES = [
+	"rc-sec",
+	"rc-sec-body",
 	"rc-img",
 	"rc-img-cap",
 	"rc-video",

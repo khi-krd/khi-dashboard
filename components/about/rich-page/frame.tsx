@@ -4,6 +4,7 @@ import { useMemo, type ReactNode, type RefObject } from "react"
 import DOMPurify from "dompurify"
 
 import { useSiteSettingsQuery } from "@/hooks/useSiteSettings"
+import { wrapRichPageSections } from "@/lib/rich-page/text"
 import { rcVazirmatn } from "@/lib/fonts"
 import { cn } from "@/lib/utils"
 
@@ -126,7 +127,7 @@ export function RichPagePreview({
     () =>
       typeof window === "undefined"
         ? ""
-        : DOMPurify.sanitize(html, {
+        : DOMPurify.sanitize(wrapRichPageSections(html), {
             ADD_TAGS: ["iframe"],
             ADD_ATTR: ["allow", "allowfullscreen", "loading", "referrerpolicy", "target", "decoding"],
           }),

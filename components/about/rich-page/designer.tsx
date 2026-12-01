@@ -44,6 +44,7 @@ import { useUpdateAbout } from "@/hooks/useAbout"
 import { aboutPatchToPayload } from "@/lib/about-page-data"
 import { formatCkbDigits } from "@/lib/intl-ckb"
 import { normalizeImageAttrs } from "@/lib/rich-page/schema"
+import { wrapRichPageSections } from "@/lib/rich-page/text"
 import { toastApiError } from "@/lib/toast"
 import { cn } from "@/lib/utils"
 import { uploadMedia } from "@/services/mediaService"
@@ -149,7 +150,7 @@ export function RichPageDesigner({
   )
   const makeEditor = (l: RichLang) => ({
     extensions: extensions[l],
-    content: storedRich(about, l),
+    content: wrapRichPageSections(storedRich(about, l)),
     immediatelyRender: false,
     editorProps: {
       attributes: { class: "rc-doc", lang: l, dir: LANG_DIR[l], spellcheck: "true" },
@@ -298,7 +299,7 @@ export function RichPageDesigner({
     for (const l of LANGS) {
       const ed = editors[l]
       if (!ed) continue
-      ed.commands.setContent(storedRich(dto, l) || "")
+      ed.commands.setContent(wrapRichPageSections(storedRich(dto, l) || ""))
       // The restored HTML is the new truth — the undo trail to the old
       // document would restore pre-restore content and confuse the diff.
       ;(ed.commands as { clearHistory?: () => boolean }).clearHistory?.()
