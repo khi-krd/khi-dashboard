@@ -28,6 +28,7 @@ import {
   CardToolbar,
   ColumnsToolbar,
   ImageToolbar,
+  TextBoxToolbar,
 } from "@/components/about/rich-page/floating-toolbars"
 import {
   DeviceFrame,
@@ -790,6 +791,7 @@ function DraftDesigner({
           />
           <CardToolbar editor={editor} onPickImage={(pos) => hooks.pickCardImage(pos)} />
           <ColumnsToolbar editor={editor} />
+          <TextBoxToolbar editor={editor} />
           <LinkDialog editor={editor} open={linkOpen} onOpenChange={setLinkOpen} />
           <VideoDialog editor={editor} open={videoOpen} onOpenChange={setVideoOpen} />
         </>

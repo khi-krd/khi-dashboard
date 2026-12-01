@@ -160,6 +160,10 @@ export function MainToolbar({
         <RectangleGroupIcon className="size-4" />
         <span className="ms-1">{S.toolbar.cards}</span>
       </Btn>
+      <Btn wide label={S.tbox.label} disabled={inCards} onClick={() => chain().insertTextBox().run()}>
+        <ChatBubbleBottomCenterTextIcon className="size-4" />
+        <span className="ms-1">{S.tbox.label}</span>
+      </Btn>
       <select
         aria-label={S.layout.insertColumns}
         title={S.layout.insertColumns}

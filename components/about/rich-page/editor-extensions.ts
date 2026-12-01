@@ -19,7 +19,9 @@ import { cleanPastedHtml } from "@/components/about/rich-page/paste"
 import {
   Card,
   cardGroupWrapperAttrs,
+  cardIconAttrs,
   cardImageAttrs,
+  BUTTON_ICON_PATHS,
   createRichPageExtensions,
   DEFAULT_SECTION_ATTRS,
   FREE_LAYOUTS,
@@ -192,6 +194,9 @@ class CardView implements NodeView {
   private media: HTMLElement
   private chrome: HTMLElement
   private linkBadge: HTMLElement
+  private badge: HTMLElement
+  private iconEl: HTMLElement
+  private btnEl: HTMLElement
 
   constructor(
     private node: PMNode,
@@ -210,6 +215,18 @@ class CardView implements NodeView {
     this.linkBadge.className = "rc-card-link-badge"
     this.linkBadge.contentEditable = "false"
     this.linkBadge.setAttribute("aria-hidden", "true")
+    this.badge = document.createElement("span")
+    this.badge.className = "rc-card-badge"
+    this.badge.contentEditable = "false"
+    this.badge.setAttribute("aria-hidden", "true")
+    this.iconEl = document.createElement("span")
+    this.iconEl.className = "rc-card-icon-wrap"
+    this.iconEl.contentEditable = "false"
+    this.iconEl.setAttribute("aria-hidden", "true")
+    this.btnEl = document.createElement("span")
+    this.btnEl.className = "rc-card-btn-wrap"
+    this.btnEl.contentEditable = "false"
+    this.btnEl.setAttribute("aria-hidden", "true")
 
     const handle = document.createElement("button")
     handle.type = "button"
@@ -221,7 +238,7 @@ class CardView implements NodeView {
     handle.addEventListener("pointerdown", (e) => this.startReorder(e))
     this.chrome.appendChild(handle)
 
-    this.dom.append(this.media, this.contentDOM, this.chrome, this.linkBadge)
+    this.dom.append(this.badge, this.media, this.iconEl, this.contentDOM, this.btnEl, this.chrome, this.linkBadge)
     this.render()
   }
 
@@ -256,6 +273,35 @@ class CardView implements NodeView {
     }
     this.linkBadge.textContent = a.href ? `🔗 ${a.href}` : ""
     this.linkBadge.hidden = !a.href
+
+    this.badge.textContent = a.badge
+    this.badge.hidden = !a.badge
+    if (a.icon !== "none") {
+      this.iconEl.replaceChildren()
+      this.iconEl.className = "rc-card-icon-wrap"
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
+      for (const [k, v] of Object.entries(cardIconAttrs(a.icon))) svg.setAttribute(k, v)
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path")
+      path.setAttribute("d", BUTTON_ICON_PATHS[a.icon as Exclude<typeof a.icon, "none">])
+      svg.appendChild(path)
+      this.iconEl.appendChild(svg)
+    } else {
+      this.iconEl.replaceChildren()
+      this.iconEl.className = "rc-card-icon-wrap"
+      this.iconEl.hidden = true
+    }
+    if (a.icon !== "none") this.iconEl.hidden = false
+    if (a.btnLabel && a.btnHref) {
+      this.btnEl.hidden = false
+      const btn = document.createElement("span")
+      btn.className = `rc-btn rc-card-btn`
+      btn.setAttribute("data-variant", a.btnVariant)
+      btn.textContent = a.btnLabel
+      this.btnEl.replaceChildren(btn)
+    } else {
+      this.btnEl.replaceChildren()
+      this.btnEl.hidden = true
+    }
   }
 
   private selectCard() {

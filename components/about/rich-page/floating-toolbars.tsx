@@ -44,7 +44,14 @@ import {
   setColumnsAttrs,
   unwrapColumns,
 } from "@/components/about/rich-page/layout-blocks"
-import { equalColumnWidths } from "@/lib/rich-page/schema"
+import {
+  BUTTON_ICONS,
+  BUTTON_VARIANTS,
+  CARD_HOVERS,
+  CARD_LAYOUTS,
+  equalColumnWidths,
+  TEXT_BOX_STYLES,
+} from "@/lib/rich-page/schema"
 import { cn } from "@/lib/utils"
 
 const S = NS.richPage
@@ -610,6 +617,26 @@ function CardToolbarBody({ editor, onPickImage }: { editor: Editor; onPickImage:
             {r === "original" ? S.cards.original : r}
           </Btn>
         ))}
+        <Sep />
+        <span className="text-muted-foreground px-1 text-[11px]">{S.cards.layout}</span>
+        {CARD_LAYOUTS.map((l) => (
+          <Btn key={l} wide label={S.cards[l]} pressed={g.layout === l} onClick={() => setGroup({ layout: l })}>
+            {S.cards[l]}
+          </Btn>
+        ))}
+        <Sep />
+        <span className="text-muted-foreground px-1 text-[11px]">{S.cards.hover}</span>
+        {CARD_HOVERS.map((h) => (
+          <Btn
+            key={h}
+            wide
+            label={S.cards[h === "none" ? "hoverNone" : h === "border" ? "hoverBorder" : h]}
+            pressed={g.hover === h}
+            onClick={() => setGroup({ hover: h })}
+          >
+            {S.cards[h === "none" ? "hoverNone" : h === "border" ? "hoverBorder" : h]}
+          </Btn>
+        ))}
       </div>
 
       <div className={rowClass}>
@@ -659,6 +686,59 @@ function CardToolbarBody({ editor, onPickImage }: { editor: Editor; onPickImage:
           {S.cards.removeGroup}
         </Btn>
       </div>
+
+      {ctx.card && card ? (
+        <div className={cn(rowClass, "gap-1.5")}>
+          <span className="text-muted-foreground px-1 text-[11px]">{S.cards.icon}</span>
+          <select
+            className={inputClass}
+            aria-label={S.cards.icon}
+            value={card.icon}
+            onChange={(e) => setCard({ icon: e.target.value })}
+          >
+            <option value="none">{S.cards.noIcon}</option>
+            {BUTTON_ICONS.map((i) => (
+              <option key={i} value={i}>
+                {i}
+              </option>
+            ))}
+          </select>
+          <input
+            className={cn(inputClass, "w-24")}
+            placeholder={S.cards.badgePlaceholder}
+            aria-label={S.cards.badge}
+            value={card.badge}
+            onChange={(e) => setCard({ badge: e.target.value })}
+          />
+          <input
+            className={cn(inputClass, "w-28")}
+            placeholder={S.cards.btnLabelPlaceholder}
+            aria-label={S.cards.btn}
+            value={card.btnLabel}
+            onChange={(e) => setCard({ btnLabel: e.target.value })}
+          />
+          <input
+            className={cn(inputClass, "w-36")}
+            dir="ltr"
+            placeholder={S.cards.btnHrefPlaceholder}
+            aria-label={S.cards.btnHrefPlaceholder}
+            value={card.btnHref ?? ""}
+            onChange={(e) => setCard({ btnHref: e.target.value.trim() || null })}
+          />
+          <select
+            className={inputClass}
+            aria-label={S.buttons.style}
+            value={card.btnVariant}
+            onChange={(e) => setCard({ btnVariant: e.target.value })}
+          >
+            {BUTTON_VARIANTS.map((v) => (
+              <option key={v} value={v}>
+                {S.buttons[v]}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
 
       {ctx.card && card ? (
         <div className={cn(rowClass, "gap-1.5")}>
@@ -796,6 +876,80 @@ function ColumnsToolbarBody({ editor }: { editor: Editor }) {
         <Btn label={S.layout.remove} onClick={() => deleteColumns(view, ctx)}>
           <TrashIcon className="size-4" />
         </Btn>
+      </div>
+    </div>
+  )
+}
+
+// ============================================================
+// Text box — style presets + optional title
+// ============================================================
+
+const tboxMenuKey = new PluginKey("richPageTextBox")
+
+function textBoxContext(state: EditorState): { pos: number; node: PMNode } | null {
+  const { $from } = state.selection
+  for (let d = $from.depth; d >= 0; d--) {
+    const n = $from.node(d)
+    if (n.type.name === "textBox") return { pos: $from.before(d), node: n }
+  }
+  const sel = state.selection
+  if (sel instanceof NodeSelection && sel.node.type.name === "textBox") {
+    return { pos: sel.from, node: sel.node }
+  }
+  return null
+}
+
+export function TextBoxToolbar({ editor }: { editor: Editor }) {
+  return (
+    <BubbleMenu
+      editor={editor}
+      pluginKey={tboxMenuKey}
+      appendTo={appendToBody}
+      options={inCanvas("top-start")}
+      className="z-[70]"
+      getReferencedVirtualElement={() => {
+        const ctx = textBoxContext(editor.state)
+        const dom = ctx ? (editor.view.nodeDOM(ctx.pos) as HTMLElement | null) : null
+        if (!dom) return null
+        return { getBoundingClientRect: () => dom.getBoundingClientRect(), getClientRects: () => dom.getClientRects() }
+      }}
+      shouldShow={({ editor: ed, state }) =>
+        ed.isEditable && !selectedImage(state) && !!textBoxContext(state)
+      }
+    >
+      <TextBoxToolbarBody editor={editor} />
+    </BubbleMenu>
+  )
+}
+
+function TextBoxToolbarBody({ editor }: { editor: Editor }) {
+  useEditorTick(editor)
+  const ctx = textBoxContext(editor.state)
+  useRepositionMenu(editor, tboxMenuKey, ctx?.pos)
+  if (!ctx) return null
+  const tbox = String(ctx.node.attrs.tbox ?? "note")
+  const title = String(ctx.node.attrs.title ?? "")
+  const set = (attrs: Record<string, unknown>) =>
+    editor.view.dispatch(
+      editor.view.state.tr.setNodeMarkup(ctx.pos, undefined, { ...ctx.node.attrs, ...attrs }),
+    )
+  return (
+    <div className={barClass} dir="rtl" data-rc-toolbar="textbox">
+      <div className={rowClass}>
+        {TEXT_BOX_STYLES.map((t) => (
+          <Btn key={t} wide label={S.tbox[t]} pressed={tbox === t} onClick={() => set({ tbox: t })}>
+            {S.tbox[t]}
+          </Btn>
+        ))}
+        <Sep />
+        <input
+          className={cn(inputClass, "w-40")}
+          placeholder={S.tbox.titlePlaceholder}
+          aria-label={S.tbox.title}
+          value={title}
+          onChange={(e) => set({ title: e.target.value })}
+        />
       </div>
     </div>
   )

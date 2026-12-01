@@ -124,6 +124,10 @@ export const RANGES = {
 
 export const CARD_IMAGE_POSITIONS = ["top", "side"] as const;
 export type CardImagePosition = (typeof CARD_IMAGE_POSITIONS)[number];
+export const CARD_LAYOUTS = ["grid", "carousel"] as const;
+export type CardLayout = (typeof CARD_LAYOUTS)[number];
+export const CARD_HOVERS = ["none", "lift", "zoom", "border"] as const;
+export type CardHover = (typeof CARD_HOVERS)[number];
 export const CARD_VARIANTS = ["border", "shadow", "plain"] as const;
 export type CardVariant = (typeof CARD_VARIANTS)[number];
 export const CARD_RATIOS = ["1:1", "4:3", "16:9", "original"] as const;
@@ -945,6 +949,10 @@ declare module "@tiptap/core" {
 			insertCardGroup: () => ReturnType;
 			updateCardGroup: (attrs: Partial<CardGroupAttrs>) => ReturnType;
 		};
+		textBox: {
+			insertTextBox: (attrs?: Partial<TextBoxAttrs>) => ReturnType;
+			setTextBox: (attrs: Partial<TextBoxAttrs>) => ReturnType;
+		};
 	}
 }
 
@@ -1161,6 +1169,8 @@ export type CardGroupAttrs = {
 	image: CardImagePosition;
 	variant: CardVariant;
 	ratio: CardRatio;
+	layout: CardLayout;
+	hover: CardHover;
 };
 
 export const DEFAULT_CARD_GROUP: CardGroupAttrs = {
@@ -1168,6 +1178,8 @@ export const DEFAULT_CARD_GROUP: CardGroupAttrs = {
 	image: "top",
 	variant: "border",
 	ratio: "4:3",
+	layout: "grid",
+	hover: "none",
 };
 
 export type CardAttrs = {
@@ -1178,6 +1190,11 @@ export type CardAttrs = {
 	naturalHeight: number | null;
 	href: string | null;
 	newTab: boolean;
+	icon: CardIcon;
+	badge: string;
+	btnLabel: string;
+	btnHref: string | null;
+	btnVariant: ButtonVariant;
 };
 
 export const DEFAULT_CARD: CardAttrs = {
@@ -1188,6 +1205,11 @@ export const DEFAULT_CARD: CardAttrs = {
 	naturalHeight: null,
 	href: null,
 	newTab: false,
+	icon: "none",
+	badge: "",
+	btnLabel: "",
+	btnHref: null,
+	btnVariant: "primary",
 };
 
 export function normalizeCardGroupAttrs(
@@ -1204,6 +1226,8 @@ export function normalizeCardGroupAttrs(
 		image: oneOf(raw.image, CARD_IMAGE_POSITIONS, "top"),
 		variant: oneOf(raw.variant, CARD_VARIANTS, "border"),
 		ratio: oneOf(raw.ratio, CARD_RATIOS, "4:3"),
+		layout: oneOf(raw.layout, CARD_LAYOUTS, "grid"),
+		hover: oneOf(raw.hover, CARD_HOVERS, "none"),
 	};
 }
 
@@ -1219,19 +1243,28 @@ export function normalizeCardAttrs(
 		naturalHeight: img.naturalHeight,
 		href: isSafeHref(raw.href) ? String(raw.href).trim() : null,
 		newTab: raw.newTab === true || raw.newTab === "true",
+		icon: oneOf(raw.icon, CARD_ICONS, "none"),
+		badge: typeof raw.badge === "string" ? raw.badge.slice(0, 60) : "",
+		btnLabel:
+			typeof raw.btnLabel === "string" ? raw.btnLabel.slice(0, 80) : "",
+		btnHref: isSafeHref(raw.btnHref) ? String(raw.btnHref).trim() : null,
+		btnVariant: oneOf(raw.btnVariant, BUTTON_VARIANTS, "primary"),
 	};
 }
 
 export function cardGroupWrapperAttrs(
 	a: CardGroupAttrs,
 ): Record<string, string> {
-	return {
+	const out: Record<string, string> = {
 		class: "rc-cards",
 		"data-columns": num(a.columns),
 		"data-image": a.image,
 		"data-variant": a.variant,
 		"data-ratio": a.ratio,
 	};
+	if (a.layout !== "grid") out["data-layout"] = a.layout;
+	if (a.hover !== "none") out["data-hover"] = a.hover;
+	return out;
 }
 
 export function cardImageAttrs(a: CardAttrs): Record<string, string> {
@@ -1243,6 +1276,21 @@ export function cardImageAttrs(a: CardAttrs): Record<string, string> {
 		naturalWidth: a.naturalWidth,
 		naturalHeight: a.naturalHeight,
 	});
+}
+
+/** Inline SVG chrome for a card icon (same allow-list as buttons). */
+export function cardIconAttrs(icon: CardIcon): Record<string, string> {
+	return {
+		class: "rc-card-icon",
+		"data-icon": icon,
+		viewBox: "0 0 24 24",
+		fill: "none",
+		stroke: "currentColor",
+		"stroke-width": "2",
+		"stroke-linecap": "round",
+		"stroke-linejoin": "round",
+		"aria-hidden": "true",
+	};
 }
 
 /** The stretched link that makes a whole card clickable. */
@@ -1291,6 +1339,8 @@ export const CardGroup = Node.create({
 						image: el.getAttribute("data-image"),
 						variant: el.getAttribute("data-variant"),
 						ratio: el.getAttribute("data-ratio"),
+						layout: el.getAttribute("data-layout"),
+						hover: el.getAttribute("data-hover"),
 					});
 				},
 			},
@@ -1334,7 +1384,8 @@ export const Card = Node.create({
 	content: "cardTitle cardText",
 	isolating: true,
 	defining: true,
-	draggable: false,
+	// Cards drag between groups (cross-group drag) — same kind everywhere.
+	draggable: true,
 
 	addAttributes() {
 		return Object.fromEntries(
@@ -1351,6 +1402,9 @@ export const Card = Node.create({
 					const el = element as HTMLElement;
 					const img = el.querySelector(".rc-card-media img");
 					const link = el.querySelector("a.rc-card-link");
+					const badge = el.querySelector(".rc-card-badge");
+					const icon = el.querySelector("svg.rc-card-icon");
+					const btn = el.querySelector("a.rc-card-btn");
 					return normalizeCardAttrs({
 						src: img?.getAttribute("src"),
 						alt: img?.getAttribute("alt") ?? "",
@@ -1359,6 +1413,11 @@ export const Card = Node.create({
 						decorative: el.getAttribute("data-decorative"),
 						href: link?.getAttribute("href"),
 						newTab: link?.getAttribute("target") === "_blank",
+						icon: icon?.getAttribute("data-icon"),
+						badge: badge?.textContent ?? "",
+						btnLabel: btn?.textContent ?? "",
+						btnHref: btn?.getAttribute("href"),
+						btnVariant: btn?.getAttribute("data-variant"),
 					});
 				},
 			},
@@ -1368,6 +1427,13 @@ export const Card = Node.create({
 	renderHTML({ node }) {
 		const a = normalizeCardAttrs(node.attrs);
 		const children: DOMOutputSpec[] = [];
+		if (a.badge) {
+			children.push([
+				"span",
+				{ class: "rc-card-badge" },
+				a.badge,
+			]);
+		}
 		if (a.src) {
 			children.push([
 				"div",
@@ -1375,7 +1441,25 @@ export const Card = Node.create({
 				["img", cardImageAttrs(a)],
 			]);
 		}
+		if (a.icon !== "none") {
+			children.push([
+				"svg",
+				cardIconAttrs(a.icon),
+				["path", { d: BUTTON_ICON_PATHS[a.icon] }],
+			]);
+		}
 		children.push(["div", { class: "rc-card-body" }, 0]);
+		if (a.btnLabel && a.btnHref) {
+			children.push([
+				"a",
+				{
+					class: "rc-btn rc-card-btn",
+					"data-variant": a.btnVariant,
+					href: a.btnHref,
+				},
+				a.btnLabel,
+			]);
+		}
 		if (a.href) {
 			const label = node.firstChild?.textContent?.trim() || a.href;
 			children.push(["a", cardLinkAttrs(a, label)]);
@@ -1413,6 +1497,96 @@ export const CardText = Node.create({
 
 	renderHTML() {
 		return ["p", { class: "rc-card-text" }, 0];
+	},
+});
+
+// ============================================================
+// Text box — <div class="rc-tbox" data-tbox="note|info|success|warning|tip">
+// ============================================================
+
+export const TEXT_BOX_STYLES = [
+	"note",
+	"info",
+	"success",
+	"warning",
+	"tip",
+] as const;
+export type TextBoxStyle = (typeof TEXT_BOX_STYLES)[number];
+
+export type TextBoxAttrs = {
+	tbox: TextBoxStyle;
+	title: string;
+};
+
+export const DEFAULT_TEXT_BOX: TextBoxAttrs = { tbox: "note", title: "" };
+
+export function normalizeTextBoxAttrs(
+	raw: Partial<Record<string, unknown>>,
+): TextBoxAttrs {
+	return {
+		tbox: oneOf(raw.tbox, TEXT_BOX_STYLES, "note"),
+		title: typeof raw.title === "string" ? raw.title.slice(0, 120) : "",
+	};
+}
+
+export const TextBox = Node.create({
+	name: "textBox",
+	group: "block",
+	content: "block+",
+	isolating: true,
+	defining: true,
+	draggable: true,
+
+	addAttributes() {
+		return Object.fromEntries(
+			Object.entries(DEFAULT_TEXT_BOX).map(([key, value]) => [
+				key,
+				attr(value),
+			]),
+		);
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "div.rc-tbox",
+				getAttrs: (element) => {
+					const el = element as HTMLElement;
+					return normalizeTextBoxAttrs({
+						tbox: el.getAttribute("data-tbox"),
+						title: el.getAttribute("data-title"),
+					});
+				},
+			},
+		];
+	},
+
+	renderHTML({ node }) {
+		const a = normalizeTextBoxAttrs(node.attrs);
+		const wrapper: Record<string, string> = {
+			class: "rc-tbox",
+			"data-tbox": a.tbox,
+		};
+		// Shown via CSS ::before — the content hole must be the only child.
+		if (a.title) wrapper["data-title"] = a.title;
+		return ["div", wrapper, 0];
+	},
+
+	addCommands() {
+		return {
+			insertTextBox:
+				(attrs?: Partial<TextBoxAttrs>) =>
+				({ commands }) =>
+					commands.insertContent({
+						type: this.name,
+						attrs: { ...DEFAULT_TEXT_BOX, ...attrs },
+						content: [{ type: "paragraph" }],
+					}),
+			setTextBox:
+				(attrs: Partial<TextBoxAttrs>) =>
+				({ commands }) =>
+					commands.updateAttributes(this.name, attrs),
+		};
 	},
 });
 
@@ -1822,7 +1996,12 @@ export const BUTTON_ICONS = [
 ] as const;
 export type ButtonIcon = (typeof BUTTON_ICONS)[number];
 
-const BUTTON_ICON_PATHS: Record<ButtonIcon, string> = {
+// Cards reuse the same icon allow-list, plus "none" (declared here to keep
+// the value array after BUTTON_ICONS for module-init order).
+export const CARD_ICONS = ["none", ...BUTTON_ICONS] as const;
+export type CardIcon = (typeof CARD_ICONS)[number];
+
+export const BUTTON_ICON_PATHS: Record<ButtonIcon, string> = {
 	arrow: "M5 12h14m0 0-6-6m6 6-6 6",
 	download: "M12 4v10m0 0 4-4m-4 4-4-4M5 19h14",
 	external: "M14 4h6v6m0-6-9 9M19 13v6H5V6h7",
@@ -2082,6 +2261,7 @@ export function createRichPageExtensions(): AnyExtension[] {
 		ButtonGroup,
 		PageButton,
 		ButtonGroupCommands,
+		TextBox,
 	];
 }
 
@@ -2112,6 +2292,11 @@ export const RICH_PAGE_CLASSES = [
 	"rc-table-scroll",
 	"rc-btns",
 	"rc-btn",
+	"rc-tbox",
+	"rc-tbox-title",
+	"rc-card-badge",
+	"rc-card-icon",
+	"rc-card-btn",
 ] as const;
 
 export { mergeAttributes };

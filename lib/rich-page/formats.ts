@@ -189,10 +189,15 @@ export type InlineStyle = {
 export function normalizeInlineStyle(
 	raw: Partial<Record<string, unknown>>,
 ): InlineStyle {
-	const grad = String(raw.grad ?? "")
-		.trim()
-		.split(/\s+/)
-		.map(normalizeColor);
+	// Stored as "a b" (rgb() colours carry no spaces once normalised); the
+	// editor passes the pair as an array.
+	const grad = (
+		Array.isArray(raw.grad)
+			? raw.grad
+			: String(raw.grad ?? "")
+					.trim()
+					.split(/\s+/)
+	).map(normalizeColor);
 	return {
 		fs: clampTo(raw.fs, RANGES_TEXT.fontSize.min, RANGES_TEXT.fontSize.max, 3),
 		fw: normalizeWeight(raw.fw),
