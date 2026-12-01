@@ -43,8 +43,7 @@ import {
 const same = (a: unknown, b: unknown) =>
 	JSON.stringify(a) === JSON.stringify(b);
 
-// biome-ignore lint/suspicious/noExplicitAny: TipTap hands attribute values over untyped.
-type NodeAttrs = Record<string, any>;
+type NodeAttrs = Record<string, unknown>;
 
 /** A group of settings stored as ONE attribute (an object, null = defaults). */
 function group(

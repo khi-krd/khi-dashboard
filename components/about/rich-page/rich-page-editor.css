@@ -962,3 +962,50 @@
     linear-gradient(to left, transparent calc(50% - 0.5px), rgb(14 116 144 / 0.5) 50%, transparent calc(50% + 0.5px));
 }
 .rc-free-guide[style*="--gx: -1"] { background: none; }
+
+/* ==========================================================================
+   About blocks — editor affordances (public look stays in rich-page.css)
+   ========================================================================== */
+
+/* Map: the iframe must not swallow clicks — clicking selects the block. */
+.rc-map iframe { pointer-events: none; }
+
+/* TOC is an empty marker in the editor; show what it will become. */
+.rc-toc:empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3rem;
+  border: 1.5px dashed var(--border, #cbd5e1);
+  border-radius: 0.5rem;
+  color: var(--muted-foreground, #64748b);
+  font-size: 0.8rem;
+}
+.rc-toc:empty::after { content: "≡"; font-size: 1.4rem; }
+
+/* Empty atom placeholders stay visible + selectable. */
+.rc-logo-empty,
+.rc-gal-empty,
+.rc-soc-empty {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 3rem;
+  min-height: 2rem;
+  border: 1.5px dashed var(--border, #cbd5e1);
+  border-radius: 0.375rem;
+  color: var(--muted-foreground, #64748b);
+  font-size: 0.65rem;
+}
+.rc-map-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 8rem;
+  border: 1.5px dashed var(--border, #cbd5e1);
+  border-radius: 0.5rem;
+  color: var(--muted-foreground, #64748b);
+  font-size: 0.8rem;
+}
+.rc-shape { cursor: default; }
+.rc-icon { cursor: default; }

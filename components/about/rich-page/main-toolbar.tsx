@@ -186,6 +186,38 @@ export function MainToolbar({
         <ArrowsUpDownIcon className="size-4" />
         <span className="ms-1">{S.layout.spacer}</span>
       </Btn>
+      <select
+        aria-label={S.blocks.insert}
+        title={S.blocks.insert}
+        disabled={inCards}
+        value=""
+        onChange={(e) => {
+          const kind = e.target.value
+          if (kind) chain().insertAboutBlock(kind as never).run()
+        }}
+        className="border-input bg-background h-7 rounded-md border px-2 text-xs"
+      >
+        <option value="">{S.blocks.insert}</option>
+        {(
+          [
+            "timeline",
+            "stats",
+            "quote",
+            "faq",
+            "logos",
+            "gallery",
+            "map",
+            "social",
+            "icon",
+            "shape",
+            "toc",
+          ] as const
+        ).map((k) => (
+          <option key={k} value={k}>
+            {S.blocks.kinds[k]}
+          </option>
+        ))}
+      </select>
       <Sep />
       <Btn label={S.toolbar.clear} onClick={() => chain().unsetAllMarks().unsetTextAlign().run()}>
         <XMarkIcon className="size-4" />

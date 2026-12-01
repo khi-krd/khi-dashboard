@@ -58,9 +58,26 @@ import {
   CARD_LAYOUTS,
   equalColumnWidths,
   freeBoxToString,
+  GALLERY_COLS,
+  ICON_SIZES,
+  normalizeAboutGallery,
+  normalizeAboutIcon,
+  normalizeAboutLogos,
+  normalizeAboutMap,
+  normalizeAboutShape,
+  normalizeAboutStats,
+  normalizeAboutToc,
   normalizeFreeItemAttrs,
+  normalizeGalleryItem,
+  normalizeLogoItem,
+  normalizeSocialItem,
+  SHAPE_KINDS,
+  SOCIAL_NETS,
+  STAT_COLS,
+  STAT_DIGITS,
   TEXT_BOX_STYLES,
 } from "@/lib/rich-page/schema"
+import { ICON_NAMES } from "@/lib/rich-page/icons"
 import {
   alignFreeItem,
   freeItemBox,
@@ -1104,5 +1121,447 @@ function FreeItemToolbarBody({ editor }: { editor: Editor }) {
         </Btn>
       </div>
     </div>
+  )
+}
+
+// ============================================================
+// About blocks — attr editors for the §11 block nodes
+// ============================================================
+
+const aboutMenuKey = new PluginKey("richPageAboutBlocks")
+
+const ABOUT_TOOLBAR_NODES = new Set([
+  "aboutMap",
+  "aboutIcon",
+  "aboutShape",
+  "aboutToc",
+  "aboutStats",
+  "aboutLogos",
+  "aboutFaq",
+  "aboutGallery",
+  "logoItem",
+  "galleryItem",
+  "socialItem",
+])
+
+export function aboutBlockContext(state: EditorState): { pos: number; node: PMNode } | null {
+  const sel = state.selection
+  if (sel instanceof NodeSelection && ABOUT_TOOLBAR_NODES.has(sel.node.type.name)) {
+    return { pos: sel.from, node: sel.node }
+  }
+  const { $from } = state.selection
+  for (let d = $from.depth; d > 0; d--) {
+    const n = $from.node(d)
+    if (ABOUT_TOOLBAR_NODES.has(n.type.name)) return { pos: $from.before(d), node: n }
+  }
+  return null
+}
+
+export function AboutBlockToolbar({
+  editor,
+  onPickMedia,
+}: {
+  editor: Editor
+  onPickMedia?: (cb: (url: string) => void) => void
+}) {
+  return (
+    <BubbleMenu
+      editor={editor}
+      pluginKey={aboutMenuKey}
+      appendTo={appendToBody}
+      options={inCanvas("top-start")}
+      className="z-[70]"
+      getReferencedVirtualElement={() => {
+        const ctx = aboutBlockContext(editor.state)
+        const dom = ctx ? (editor.view.nodeDOM(ctx.pos) as HTMLElement | null) : null
+        if (!dom) return null
+        return { getBoundingClientRect: () => dom.getBoundingClientRect(), getClientRects: () => dom.getClientRects() }
+      }}
+      shouldShow={({ editor: ed, state }) =>
+        ed.isEditable &&
+        !selectedImage(state) &&
+        !freeItemContext(state) &&
+        !!aboutBlockContext(state)
+      }
+    >
+      <AboutBlockToolbarBody editor={editor} onPickMedia={onPickMedia} />
+    </BubbleMenu>
+  )
+}
+
+function AboutBlockToolbarBody({
+  editor,
+  onPickMedia,
+}: {
+  editor: Editor
+  onPickMedia?: (cb: (url: string) => void) => void
+}) {
+  useEditorTick(editor)
+  const ctx = aboutBlockContext(editor.state)
+  useRepositionMenu(editor, aboutMenuKey, ctx?.pos)
+  if (!ctx) return null
+  const { pos, node } = ctx
+  const name = node.type.name
+  const set = (attrs: Record<string, unknown>) =>
+    editor.view.dispatch(
+      editor.view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...attrs }),
+    )
+  const remove = () =>
+    confirmDelete(editor.view, S.blocks.remove, () => {
+      editor.view.dispatch(editor.state.tr.delete(pos, pos + node.nodeSize))
+      editor.view.focus()
+    })
+
+  let body: ReactNode = null
+  switch (name) {
+    case "aboutMap": {
+      const a = normalizeAboutMap(node.attrs)
+      body = (
+        <>
+          <AboutField label={S.blocks.mapUrl}>
+            <AboutTxt value={a.src ?? ""} onChange={(v) => set({ src: v })} placeholder="https://www.google.com/maps/embed?…" />
+          </AboutField>
+          <AboutField label={S.blocks.mapTitle}>
+            <AboutTxt value={a.title} onChange={(v) => set({ title: v })} />
+          </AboutField>
+        </>
+      )
+      break
+    }
+    case "aboutIcon": {
+      const a = normalizeAboutIcon(node.attrs)
+      body = (
+        <>
+          <AboutField label={S.blocks.iconName}>
+            <AboutSel
+              value={a.icon}
+              onChange={(v) => set({ icon: v })}
+              options={ICON_NAMES.map((i) => [i, i] as const)}
+            />
+          </AboutField>
+          <AboutField label={S.blocks.size}>
+            <AboutSel
+              value={a.size}
+              onChange={(v) => set({ size: v })}
+              options={ICON_SIZES.map((s) => [s, s] as const)}
+            />
+          </AboutField>
+          <AboutField label={S.blocks.color}>
+            <input
+              type="color"
+              className="h-7 w-8 cursor-pointer rounded border"
+              value={/^#[0-9a-f]{6}$/i.test(a.color) ? a.color : "#000000"}
+              onChange={(e) => set({ color: e.target.value })}
+            />
+            <AboutTxt value={a.color} onChange={(v) => set({ color: v })} placeholder="#rrggbb" className="w-20" />
+          </AboutField>
+          <AboutField label={S.blocks.link}>
+            <AboutTxt value={a.href ?? ""} onChange={(v) => set({ href: v || null })} placeholder={S.blocks.linkPlaceholder} />
+          </AboutField>
+        </>
+      )
+      break
+    }
+    case "aboutShape": {
+      const a = normalizeAboutShape(node.attrs)
+      body = (
+        <>
+          <AboutField label={S.blocks.shape}>
+            <AboutSel
+              value={a.shape}
+              onChange={(v) => set({ shape: v })}
+              options={SHAPE_KINDS.map((s) => [s, s] as const)}
+            />
+          </AboutField>
+          <AboutField label={S.blocks.colorOn}>
+            <input
+              type="color"
+              className="h-7 w-8 cursor-pointer rounded border"
+              value={/^#[0-9a-f]{6}$/i.test(a.color) ? a.color : "#000000"}
+              onChange={(e) => set({ color: e.target.value })}
+            />
+            <AboutTxt value={a.color} onChange={(v) => set({ color: v })} placeholder="#rrggbb" className="w-20" />
+          </AboutField>
+          <AboutField label={S.blocks.border}>
+            <AboutTxt value={a.border} onChange={(v) => set({ border: v })} placeholder="#rrggbb" className="w-20" />
+          </AboutField>
+          <AboutField label={S.blocks.opacity}>
+            <AboutTxt value={String(a.opacity)} onChange={(v) => set({ opacity: Number(v) || 0 })} className="w-14" />
+          </AboutField>
+        </>
+      )
+      break
+    }
+    case "aboutToc": {
+      const a = normalizeAboutToc(node.attrs)
+      body = (
+        <>
+          <AboutField label={S.blocks.from}>
+            <AboutSel
+              value={String(a.from)}
+              onChange={(v) => set({ from: Number(v) })}
+              options={[1, 2, 3, 4, 5, 6].map((n) => [String(n), `H${n}`] as const)}
+            />
+          </AboutField>
+          <AboutField label={S.blocks.to}>
+            <AboutSel
+              value={String(a.to)}
+              onChange={(v) => set({ to: Number(v) })}
+              options={[1, 2, 3, 4, 5, 6].map((n) => [String(n), `H${n}`] as const)}
+            />
+          </AboutField>
+          <AboutField label={S.blocks.title}>
+            <AboutTxt value={a.title} onChange={(v) => set({ title: v })} />
+          </AboutField>
+          <span className="w-full text-[10px] text-muted-foreground">{S.blocks.tocNote}</span>
+        </>
+      )
+      break
+    }
+    case "aboutStats": {
+      const a = normalizeAboutStats(node.attrs)
+      body = (
+        <>
+          <AboutField label={S.blocks.cols}>
+            <AboutSel
+              value={String(a.cols)}
+              onChange={(v) => set({ cols: Number(v) })}
+              options={[
+                ["0", S.blocks.auto],
+                ...STAT_COLS.map((c) => [String(c), String(c)] as const),
+              ]}
+            />
+          </AboutField>
+          <AboutField label={S.blocks.digits}>
+            <AboutSel
+              value={a.digits}
+              onChange={(v) => set({ digits: v })}
+              options={STAT_DIGITS.map(
+                (d) =>
+                  [
+                    d,
+                    d === "auto"
+                      ? S.blocks.digitsAuto
+                      : d === "latin"
+                        ? S.blocks.digitsLatin
+                        : S.blocks.digitsArabic,
+                  ] as const,
+              )}
+            />
+          </AboutField>
+        </>
+      )
+      break
+    }
+    case "aboutLogos": {
+      const a = normalizeAboutLogos(node.attrs)
+      body = (
+        <>
+          <AboutCheck checked={a.gray} onChange={(v) => set({ gray: v })} label={S.blocks.gray} />
+          <AboutField label={S.blocks.mobile}>
+            <AboutSel
+              value={a.mobile}
+              onChange={(v) => set({ mobile: v })}
+              options={[
+                ["scroll", S.blocks.scroll],
+                ["grid", S.blocks.grid],
+              ]}
+            />
+          </AboutField>
+        </>
+      )
+      break
+    }
+    case "aboutGallery": {
+      const a = normalizeAboutGallery(node.attrs)
+      body = (
+        <>
+          <AboutField label={S.blocks.cols}>
+            <AboutSel
+              value={String(a.cols)}
+              onChange={(v) => set({ cols: Number(v) })}
+              options={GALLERY_COLS.map((c) => [String(c), String(c)] as const)}
+            />
+          </AboutField>
+          <AboutField label={S.blocks.mobile}>
+            <AboutSel
+              value={a.mobile}
+              onChange={(v) => set({ mobile: v })}
+              options={[
+                ["grid", S.blocks.grid],
+                ["scroll", S.blocks.scroll],
+              ]}
+            />
+          </AboutField>
+          <AboutCheck checked={a.lightbox} onChange={(v) => set({ lightbox: v })} label={S.blocks.lightbox} />
+        </>
+      )
+      break
+    }
+    case "aboutFaq": {
+      body = (
+        <AboutCheck
+          checked={node.attrs.first === true}
+          onChange={(v) => set({ first: v })}
+          label={S.blocks.firstOpen}
+        />
+      )
+      break
+    }
+    case "logoItem": {
+      const a = normalizeLogoItem(node.attrs)
+      body = (
+        <>
+          <AboutField label={S.blocks.src}>
+            <AboutPick label={S.blocks.pick} onClick={() => onPickMedia?.((url) => set({ src: url }))} />
+            <AboutTxt value={a.src ?? ""} onChange={(v) => set({ src: v || null })} placeholder="https://…" />
+          </AboutField>
+          <AboutField label={S.blocks.alt}>
+            <AboutTxt value={a.alt} onChange={(v) => set({ alt: v })} />
+          </AboutField>
+          <AboutField label={S.blocks.href}>
+            <AboutTxt value={a.href ?? ""} onChange={(v) => set({ href: v || null })} placeholder="https://…" />
+          </AboutField>
+          <AboutField label={S.blocks.label}>
+            <AboutTxt value={a.label} onChange={(v) => set({ label: v })} />
+          </AboutField>
+          <AboutCheck checked={a.decorative} onChange={(v) => set({ decorative: v })} label={S.blocks.decorative} />
+        </>
+      )
+      break
+    }
+    case "galleryItem": {
+      const a = normalizeGalleryItem(node.attrs)
+      body = (
+        <>
+          <AboutField label={S.blocks.src}>
+            <AboutPick label={S.blocks.pick} onClick={() => onPickMedia?.((url) => set({ src: url }))} />
+            <AboutTxt value={a.src ?? ""} onChange={(v) => set({ src: v || null })} placeholder="https://…" />
+          </AboutField>
+          <AboutField label={S.blocks.caption}>
+            <AboutTxt value={a.caption} onChange={(v) => set({ caption: v })} />
+          </AboutField>
+          <AboutField label={S.blocks.href}>
+            <AboutTxt value={a.href ?? ""} onChange={(v) => set({ href: v || null })} placeholder="https://…" />
+          </AboutField>
+          <AboutField label={S.blocks.alt}>
+            <AboutTxt value={a.alt} onChange={(v) => set({ alt: v })} />
+          </AboutField>
+          <AboutCheck checked={a.decorative} onChange={(v) => set({ decorative: v })} label={S.blocks.decorative} />
+        </>
+      )
+      break
+    }
+    case "socialItem": {
+      const a = normalizeSocialItem(node.attrs)
+      body = (
+        <>
+          <AboutField label={S.blocks.net}>
+            <AboutSel
+              value={a.net}
+              onChange={(v) => set({ net: v })}
+              options={SOCIAL_NETS.map((n) => [n, n] as const)}
+            />
+          </AboutField>
+          <AboutField label={S.blocks.href}>
+            <AboutTxt value={a.href ?? ""} onChange={(v) => set({ href: v || null })} placeholder="https://…" />
+          </AboutField>
+        </>
+      )
+      break
+    }
+  }
+
+  return (
+    <div className={cn(barClass, "max-w-[min(94vw,52rem)]")} dir="rtl" data-rc-toolbar="about-block">
+      <div className={rowClass}>{body}</div>
+      <div className={rowClass}>
+        <Btn label={S.blocks.remove} onClick={remove}>
+          <TrashIcon className="size-4" />
+        </Btn>
+      </div>
+    </div>
+  )
+}
+
+// ---- About-block toolbar primitives (module level: React Compiler rule) ----
+
+function AboutField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
+      <span className="w-14 shrink-0">{label}</span>
+      {children}
+    </label>
+  )
+}
+
+function AboutTxt({
+  value,
+  onChange,
+  placeholder,
+  className,
+}: {
+  value: string
+  onChange: (v: string) => void
+  placeholder?: string
+  className?: string
+}) {
+  return (
+    <input
+      className={cn(inputClass, "h-7 flex-1", className)}
+      dir="ltr"
+      value={value}
+      placeholder={placeholder}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  )
+}
+
+function AboutSel({
+  value,
+  onChange,
+  options,
+}: {
+  value: string
+  onChange: (v: string) => void
+  options: readonly (readonly [string, string])[]
+}) {
+  return (
+    <select
+      className={cn(inputClass, "h-7")}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      {options.map(([v, l]) => (
+        <option key={v} value={v}>
+          {l}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+function AboutCheck({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean
+  onChange: (v: boolean) => void
+  label: string
+}) {
+  return (
+    <label className="flex items-center gap-1 text-[11px]">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      {label}
+    </label>
+  )
+}
+
+function AboutPick({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Btn label={label} onClick={onClick}>
+      <PhotoIcon className="size-4" />
+    </Btn>
   )
 }

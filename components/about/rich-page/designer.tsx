@@ -25,6 +25,7 @@ import {
   type RichPageEditorHooks,
 } from "@/components/about/rich-page/editor-extensions"
 import {
+  AboutBlockToolbar,
   CardToolbar,
   ColumnsToolbar,
   FreeItemToolbar,
@@ -794,6 +795,7 @@ function DraftDesigner({
           <ColumnsToolbar editor={editor} />
           <TextBoxToolbar editor={editor} />
           <FreeItemToolbar editor={editor} />
+          <AboutBlockToolbar editor={editor} onPickMedia={hooks.pickMedia} />
           <LinkDialog editor={editor} open={linkOpen} onOpenChange={setLinkOpen} />
           <VideoDialog editor={editor} open={videoOpen} onOpenChange={setVideoOpen} />
         </>

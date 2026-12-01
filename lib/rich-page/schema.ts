@@ -45,9 +45,11 @@ import {
 	type DOMOutputSpec,
 	Fragment,
 	type Node as PMNode,
+	type Schema,
 } from "@tiptap/pm/model";
 import StarterKit from "@tiptap/starter-kit";
 import { BLOCK_ALIGNS, HEADING_LEVELS } from "./formats";
+import { ICON_NAMES } from "./icons";
 import {
 	Abbr,
 	Callout,
@@ -585,7 +587,7 @@ export type ColumnStack = (typeof COLUMN_STACKS)[number];
 
 /** What a column holds: every block except columns themselves (no nesting). */
 export const COLUMN_CONTENT =
-	"(paragraph | heading | bulletList | orderedList | definitionList | blockquote | callout | codeBlock | horizontalRule | cardGroup | videoEmbed | spacer)+";
+	"(paragraph | heading | bulletList | orderedList | definitionList | blockquote | callout | codeBlock | horizontalRule | cardGroup | videoEmbed | spacer | aboutTimeline | aboutStats | aboutQuote | aboutFaq | aboutLogos | aboutGallery | aboutMap | aboutSocial | aboutIcon | aboutShape | aboutToc)+";
 
 export type ColumnsAttrs = {
 	/** Percent per column, in document order; adds up to 100. */
@@ -987,6 +989,9 @@ declare module "@tiptap/core" {
 			insertFreeItem: (attrs?: Partial<FreeItemAttrs>) => ReturnType;
 			setFreeItem: (attrs: Partial<FreeItemAttrs>) => ReturnType;
 		};
+		aboutBlockInserts: {
+			insertAboutBlock: (kind: AboutBlockKind) => ReturnType;
+		};
 	}
 }
 
@@ -1114,6 +1119,52 @@ export const PageImage = Node.create({
 // Video embed — YouTube / Vimeo only
 // ============================================================
 
+export type VideoEmbedAttrs = {
+	provider: VideoProvider;
+	id: string | null;
+	title: string;
+	/** Uploaded video file URL — when set, renders <video> not an iframe. */
+	file: string | null;
+	poster: string | null;
+	autoplay: boolean;
+};
+
+export const DEFAULT_VIDEO_EMBED: VideoEmbedAttrs = {
+	provider: "youtube",
+	id: null,
+	title: "",
+	file: null,
+	poster: null,
+	autoplay: false,
+};
+
+export function normalizeVideoEmbed(
+	raw: Partial<Record<string, unknown>>,
+): VideoEmbedAttrs {
+	return {
+		provider: oneOf(raw.provider, VIDEO_PROVIDERS, "youtube"),
+		id: typeof raw.id === "string" ? raw.id : null,
+		title: aboutText(raw.title, 300),
+		file: isSafeImageSrc(raw.file) ? String(raw.file).trim() : null,
+		poster: isSafeImageSrc(raw.poster) ? String(raw.poster).trim() : null,
+		autoplay: aboutBool(raw.autoplay),
+	};
+}
+
+/** Embed URL with the autoplay flags the provider understands. */
+export function videoEmbedSrcAuto(
+	provider: VideoProvider,
+	id: string,
+	autoplay: boolean,
+): string {
+	const base = videoEmbedSrc(provider, id);
+	if (!autoplay) return base;
+	const sep = base.includes("?") ? "&" : "?";
+	return provider === "vimeo"
+		? `${base}${sep}autoplay=1&muted=1&loop=1`
+		: `${base}${sep}autoplay=1&mute=1&loop=1&playlist=${id}`;
+}
+
 export const VideoEmbed = Node.create({
 	name: "videoEmbed",
 	group: "block",
@@ -1122,7 +1173,12 @@ export const VideoEmbed = Node.create({
 	draggable: true,
 
 	addAttributes() {
-		return { provider: attr("youtube"), id: attr(null), title: attr("") };
+		return Object.fromEntries(
+			Object.entries(DEFAULT_VIDEO_EMBED).map(([key, value]) => [
+				key,
+				attr(value),
+			]),
+		);
 	},
 
 	parseHTML() {
@@ -1133,14 +1189,24 @@ export const VideoEmbed = Node.create({
 					const el = element as HTMLElement;
 					const provider = el.getAttribute("data-provider");
 					const id = el.getAttribute("data-id");
-					if (!isValidVideoId(provider, id)) return false;
-					return {
-						provider,
-						id,
+					const file = el.getAttribute("data-file");
+					const iframe = el.querySelector("iframe");
+					const video = el.querySelector("video");
+					return normalizeVideoEmbed({
+						provider: isValidVideoId(provider, id) ? provider : undefined,
+						id: isValidVideoId(provider, id) ? id : undefined,
+						file: file ?? video?.getAttribute("src"),
+						poster:
+							el.getAttribute("data-poster") ?? video?.getAttribute("poster"),
+						autoplay:
+							el.getAttribute("data-autoplay") === "true" ||
+							video?.hasAttribute("autoplay") === true,
 						title: (
-							el.querySelector("iframe")?.getAttribute("title") ?? ""
+							iframe?.getAttribute("title") ??
+							el.getAttribute("data-title") ??
+							""
 						).slice(0, 300),
-					};
+					});
 				},
 			},
 			// A bare player iframe (pasted embed code) from an approved host.
@@ -1157,19 +1223,51 @@ export const VideoEmbed = Node.create({
 	},
 
 	renderHTML({ node }) {
-		const provider = oneOf(node.attrs.provider, VIDEO_PROVIDERS, "youtube");
-		const id = String(node.attrs.id ?? "");
+		const a = normalizeVideoEmbed(node.attrs);
+		if (a.file) {
+			const kid: DOMOutputSpec = [
+				"video",
+				{
+					class: "rc-video-player",
+					controls: "true",
+					preload: "metadata",
+					playsinline: "true",
+					src: a.file,
+					...(a.poster ? { poster: a.poster } : {}),
+					...(a.autoplay
+						? { autoplay: "true", muted: "true", loop: "true" }
+						: {}),
+				},
+			];
+			return [
+				"div",
+				{
+					class: "rc-video rc-video-file",
+					"data-file": a.file,
+					...(a.poster ? { "data-poster": a.poster } : {}),
+					...(a.autoplay ? { "data-autoplay": "true" } : {}),
+				},
+				kid,
+			];
+		}
+		const provider = oneOf(a.provider, VIDEO_PROVIDERS, "youtube");
+		const id = String(a.id ?? "");
 		const title =
-			String(node.attrs.title ?? "").trim() ||
-			(provider === "vimeo" ? "Vimeo" : "YouTube");
+			a.title.trim() || (provider === "vimeo" ? "Vimeo" : "YouTube");
 		return [
 			"div",
-			{ class: "rc-video", "data-provider": provider, "data-id": id },
+			{
+				class: "rc-video",
+				"data-provider": provider,
+				"data-id": id,
+				...(a.poster ? { "data-poster": a.poster } : {}),
+				...(a.autoplay ? { "data-autoplay": "true" } : {}),
+			},
 			[
 				"iframe",
 				{
 					src: isValidVideoId(provider, id)
-						? videoEmbedSrc(provider, id)
+						? videoEmbedSrcAuto(provider, id, a.autoplay)
 						: "about:blank",
 					title,
 					loading: "lazy",
@@ -1279,8 +1377,7 @@ export function normalizeCardAttrs(
 		newTab: raw.newTab === true || raw.newTab === "true",
 		icon: oneOf(raw.icon, CARD_ICONS, "none"),
 		badge: typeof raw.badge === "string" ? raw.badge.slice(0, 60) : "",
-		btnLabel:
-			typeof raw.btnLabel === "string" ? raw.btnLabel.slice(0, 80) : "",
+		btnLabel: typeof raw.btnLabel === "string" ? raw.btnLabel.slice(0, 80) : "",
 		btnHref: isSafeHref(raw.btnHref) ? String(raw.btnHref).trim() : null,
 		btnVariant: oneOf(raw.btnVariant, BUTTON_VARIANTS, "primary"),
 	};
@@ -1462,11 +1559,7 @@ export const Card = Node.create({
 		const a = normalizeCardAttrs(node.attrs);
 		const children: DOMOutputSpec[] = [];
 		if (a.badge) {
-			children.push([
-				"span",
-				{ class: "rc-card-badge" },
-				a.badge,
-			]);
+			children.push(["span", { class: "rc-card-badge" }, a.badge]);
 		}
 		if (a.src) {
 			children.push([
@@ -1614,9 +1707,7 @@ function freeBoxStyle(prefix: string, b: FreeBox): string {
 	return `--${prefix}x: ${num(b.x)}%; --${prefix}y: ${num(b.y)}%; --${prefix}w: ${num(b.w)}%; --${prefix}r: ${num(b.r)}deg; --${prefix}z: ${num(b.z)};`;
 }
 
-export function freeItemAttrs(
-	a: FreeItemAttrs,
-): Record<string, string> {
+export function freeItemAttrs(a: FreeItemAttrs): Record<string, string> {
 	const d = parseFreeBox(a.d) ?? FREE_BOX_DEFAULT;
 	const out: Record<string, string> = {
 		class: "rc-free-item",
@@ -1680,11 +1771,7 @@ export const FreeItem = Node.create({
 	},
 
 	renderHTML({ node }) {
-		return [
-			"div",
-			freeItemAttrs(normalizeFreeItemAttrs(node.attrs)),
-			0,
-		];
+		return ["div", freeItemAttrs(normalizeFreeItemAttrs(node.attrs)), 0];
 	},
 
 	addCommands() {
@@ -2332,7 +2419,7 @@ export const PageButton = Node.create({
 	},
 
 	parseHTML() {
-		return [{ tag: "a.rc-btn" }];
+		return [{ tag: "a.rc-btn", priority: 60 }];
 	},
 
 	renderHTML({ node }) {
@@ -2407,6 +2494,1269 @@ const ButtonGroupCommands = Extension.create({
  */
 export const RICH_PAGE_HEADING_LEVELS = HEADING_LEVELS;
 
+// ============================================================
+// About blocks — timeline, stats, quote, FAQ, logos, gallery,
+// map, social links, icon, shapes, table of contents
+// ============================================================
+
+const aboutText = (v: unknown, max: number) =>
+	typeof v === "string" ? v.trim().slice(0, max) : "";
+
+const aboutBool = (v: unknown) => v === true || v === "true";
+
+/** Plain image attrs shared by quote photo / logo / gallery items. */
+export type AboutImageAttrs = {
+	src: string | null;
+	alt: string;
+	decorative: boolean;
+};
+
+export const DEFAULT_ABOUT_IMAGE: AboutImageAttrs = {
+	src: null,
+	alt: "",
+	decorative: false,
+};
+
+export function normalizeAboutImage(
+	raw: Partial<Record<string, unknown>>,
+): AboutImageAttrs {
+	const decorative = aboutBool(raw.decorative);
+	return {
+		src: isSafeImageSrc(raw.src) ? String(raw.src).trim() : null,
+		alt: decorative ? "" : aboutText(raw.alt, 300),
+		decorative,
+	};
+}
+
+function aboutImageAttrs(a: AboutImageAttrs): Record<string, string> {
+	const out: Record<string, string> = {};
+	if (a.src) out.src = a.src;
+	out.alt = a.decorative ? "" : a.alt || "";
+	if (a.decorative) out["data-decorative"] = "true";
+	return out;
+}
+
+// ---------- Timeline ----------
+
+export const Timeline = Node.create({
+	name: "aboutTimeline",
+	group: "block",
+	content: "timelineItem+",
+
+	parseHTML() {
+		return [{ tag: "div.rc-tl" }];
+	},
+	renderHTML() {
+		return ["div", { class: "rc-tl" }, 0];
+	},
+});
+
+export const TimelineItem = Node.create({
+	name: "timelineItem",
+	content: "tlHead block+",
+
+	parseHTML() {
+		return [{ tag: "div.rc-tl-item" }];
+	},
+	renderHTML() {
+		return ["div", { class: "rc-tl-item" }, 0];
+	},
+});
+
+export const TlHead = Node.create({
+	name: "tlHead",
+	content: "tlWhen tlTitle",
+
+	parseHTML() {
+		return [{ tag: "div.rc-tl-head" }];
+	},
+	renderHTML() {
+		return ["div", { class: "rc-tl-head" }, 0];
+	},
+});
+
+export const TlWhen = Node.create({
+	name: "tlWhen",
+	content: "text*",
+
+	parseHTML() {
+		return [{ tag: "span.rc-tl-when", preserveWhitespace: "full" }];
+	},
+	renderHTML() {
+		return ["span", { class: "rc-tl-when" }, 0];
+	},
+});
+
+export const TlTitle = Node.create({
+	name: "tlTitle",
+	content: "text*",
+
+	parseHTML() {
+		return [{ tag: "p.rc-tl-title", preserveWhitespace: "full" }];
+	},
+	renderHTML() {
+		return ["p", { class: "rc-tl-title" }, 0];
+	},
+});
+
+// ---------- Stats ----------
+
+export const STAT_COLS = [2, 3, 4] as const;
+export const STAT_DIGITS = ["auto", "latin", "arabic"] as const;
+export type StatDigits = (typeof STAT_DIGITS)[number];
+
+export type AboutStatsAttrs = { cols: number; digits: StatDigits };
+export const DEFAULT_ABOUT_STATS: AboutStatsAttrs = { cols: 0, digits: "auto" };
+
+export function normalizeAboutStats(
+	raw: Partial<Record<string, unknown>>,
+): AboutStatsAttrs {
+	const cols = Number(raw.cols);
+	return {
+		cols: STAT_COLS.includes(cols as (typeof STAT_COLS)[number]) ? cols : 0,
+		digits: oneOf(raw.digits, STAT_DIGITS, "auto"),
+	};
+}
+
+export function aboutStatsAttrs(a: AboutStatsAttrs): Record<string, string> {
+	const out: Record<string, string> = { class: "rc-stats" };
+	if (a.cols) out["data-cols"] = String(a.cols);
+	if (a.digits !== "auto") out["data-digits"] = a.digits;
+	return out;
+}
+
+export const AboutStats = Node.create({
+	name: "aboutStats",
+	group: "block",
+	content: "statItem+",
+
+	addAttributes() {
+		return Object.fromEntries(
+			Object.entries(DEFAULT_ABOUT_STATS).map(([k, v]) => [k, attr(v)]),
+		);
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "div.rc-stats",
+				getAttrs: (el) =>
+					normalizeAboutStats({
+						cols: (el as HTMLElement).getAttribute("data-cols"),
+						digits: (el as HTMLElement).getAttribute("data-digits"),
+					}),
+			},
+		];
+	},
+	renderHTML({ node }) {
+		return ["div", aboutStatsAttrs(normalizeAboutStats(node.attrs)), 0];
+	},
+});
+
+export const StatItem = Node.create({
+	name: "statItem",
+	content: "statNum statLabel",
+
+	parseHTML() {
+		return [{ tag: "div.rc-stat" }];
+	},
+	renderHTML() {
+		return ["div", { class: "rc-stat" }, 0];
+	},
+});
+
+export const StatNum = Node.create({
+	name: "statNum",
+	content: "text*",
+
+	parseHTML() {
+		return [{ tag: "span.rc-stat-num", preserveWhitespace: "full" }];
+	},
+	renderHTML() {
+		return ["span", { class: "rc-stat-num" }, 0];
+	},
+});
+
+export const StatLabel = Node.create({
+	name: "statLabel",
+	content: "text*",
+
+	parseHTML() {
+		return [{ tag: "span.rc-stat-label", preserveWhitespace: "full" }];
+	},
+	renderHTML() {
+		return ["span", { class: "rc-stat-label" }, 0];
+	},
+});
+
+// ---------- Quote / testimonial ----------
+
+export type AboutQuoteAttrs = AboutImageAttrs;
+export const DEFAULT_ABOUT_QUOTE: AboutQuoteAttrs = { ...DEFAULT_ABOUT_IMAGE };
+
+export const AboutQuote = Node.create({
+	name: "aboutQuote",
+	group: "block",
+	content: "quoteText quoteWho",
+
+	addAttributes() {
+		return Object.fromEntries(
+			Object.entries(DEFAULT_ABOUT_QUOTE).map(([k, v]) => [k, attr(v)]),
+		);
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "figure.rc-quote",
+				getAttrs: (el) => {
+					const img = (el as HTMLElement).querySelector("img.rc-quote-photo");
+					return normalizeAboutImage({
+						src: img?.getAttribute("src"),
+						alt: img?.getAttribute("alt"),
+						decorative: img?.getAttribute("data-decorative"),
+					});
+				},
+			},
+		];
+	},
+	renderHTML({ node }) {
+		const a = normalizeAboutImage(node.attrs);
+		const kids: DOMOutputSpec[] = [];
+		if (a.src) {
+			kids.push(["img", { class: "rc-quote-photo", ...aboutImageAttrs(a) }]);
+		}
+		kids.push(0 as unknown as DOMOutputSpec);
+		return ["figure", { class: "rc-quote" }, ...kids];
+	},
+});
+
+export const QuoteText = Node.create({
+	name: "quoteText",
+	content: "inline*",
+
+	parseHTML() {
+		return [{ tag: "blockquote.rc-quote-text", preserveWhitespace: "full" }];
+	},
+	renderHTML() {
+		return ["blockquote", { class: "rc-quote-text" }, 0];
+	},
+});
+
+export const QuoteWho = Node.create({
+	name: "quoteWho",
+	content: "quoteName quoteRole",
+
+	parseHTML() {
+		return [{ tag: "figcaption.rc-quote-who" }];
+	},
+	renderHTML() {
+		return ["figcaption", { class: "rc-quote-who" }, 0];
+	},
+});
+
+export const QuoteName = Node.create({
+	name: "quoteName",
+	content: "text*",
+
+	parseHTML() {
+		return [{ tag: "span.rc-quote-name", preserveWhitespace: "full" }];
+	},
+	renderHTML() {
+		return ["span", { class: "rc-quote-name" }, 0];
+	},
+});
+
+export const QuoteRole = Node.create({
+	name: "quoteRole",
+	content: "text*",
+
+	parseHTML() {
+		return [{ tag: "span.rc-quote-role", preserveWhitespace: "full" }];
+	},
+	renderHTML() {
+		return ["span", { class: "rc-quote-role" }, 0];
+	},
+});
+
+// ---------- FAQ ----------
+
+export const AboutFaq = Node.create({
+	name: "aboutFaq",
+	group: "block",
+	content: "faqItem+",
+
+	addAttributes() {
+		return { first: attr(false) };
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "div.rc-faq",
+				getAttrs: (el) => ({
+					first: (el as HTMLElement).getAttribute("data-first") === "true",
+				}),
+			},
+		];
+	},
+	renderHTML({ node }) {
+		return [
+			"div",
+			{
+				class: "rc-faq",
+				...(node.attrs.first === true ? { "data-first": "true" } : {}),
+			},
+			0,
+		];
+	},
+});
+
+export const FaqItem = Node.create({
+	name: "faqItem",
+	content: "faqQ faqA",
+
+	parseHTML() {
+		return [{ tag: "details.rc-faq-item" }];
+	},
+	renderHTML() {
+		return ["details", { class: "rc-faq-item" }, 0];
+	},
+});
+
+export const FaqQ = Node.create({
+	name: "faqQ",
+	content: "text*",
+
+	parseHTML() {
+		return [{ tag: "summary.rc-faq-q", preserveWhitespace: "full" }];
+	},
+	renderHTML() {
+		return ["summary", { class: "rc-faq-q" }, 0];
+	},
+});
+
+export const FaqA = Node.create({
+	name: "faqA",
+	content: "block+",
+
+	parseHTML() {
+		return [{ tag: "div.rc-faq-a" }];
+	},
+	renderHTML() {
+		return ["div", { class: "rc-faq-a" }, 0];
+	},
+});
+
+// ---------- Logo strip ----------
+
+export const LOGO_MOBILE = ["scroll", "grid"] as const;
+export type LogoMobile = (typeof LOGO_MOBILE)[number];
+
+export type AboutLogosAttrs = { gray: boolean; mobile: LogoMobile };
+export const DEFAULT_ABOUT_LOGOS: AboutLogosAttrs = {
+	gray: true,
+	mobile: "scroll",
+};
+
+export function normalizeAboutLogos(
+	raw: Partial<Record<string, unknown>>,
+): AboutLogosAttrs {
+	return {
+		gray: aboutBool(raw.gray ?? true),
+		mobile: oneOf(raw.mobile, LOGO_MOBILE, "scroll"),
+	};
+}
+
+export function aboutLogosAttrs(a: AboutLogosAttrs): Record<string, string> {
+	const out: Record<string, string> = { class: "rc-logos" };
+	if (!a.gray) out["data-gray"] = "false";
+	if (a.mobile !== "scroll") out["data-mobile"] = a.mobile;
+	return out;
+}
+
+export const AboutLogos = Node.create({
+	name: "aboutLogos",
+	group: "block",
+	content: "logoItem+",
+
+	addAttributes() {
+		return Object.fromEntries(
+			Object.entries(DEFAULT_ABOUT_LOGOS).map(([k, v]) => [k, attr(v)]),
+		);
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "div.rc-logos",
+				getAttrs: (el) => {
+					const e = el as HTMLElement;
+					return normalizeAboutLogos({
+						gray: e.getAttribute("data-gray") !== "false",
+						mobile: e.getAttribute("data-mobile"),
+					});
+				},
+			},
+		];
+	},
+	renderHTML({ node }) {
+		return ["div", aboutLogosAttrs(normalizeAboutLogos(node.attrs)), 0];
+	},
+});
+
+export type LogoItemAttrs = AboutImageAttrs & {
+	href: string | null;
+	newTab: boolean;
+	label: string;
+};
+
+export const DEFAULT_LOGO_ITEM: LogoItemAttrs = {
+	...DEFAULT_ABOUT_IMAGE,
+	href: null,
+	newTab: false,
+	label: "",
+};
+
+export function normalizeLogoItem(
+	raw: Partial<Record<string, unknown>>,
+): LogoItemAttrs {
+	return {
+		...normalizeAboutImage(raw),
+		href: isSafeHref(raw.href) ? String(raw.href).trim() : null,
+		newTab: aboutBool(raw.newTab),
+		label: aboutText(raw.label, 120),
+	};
+}
+
+export function logoItemAttrs(a: LogoItemAttrs): Record<string, string> {
+	const out: Record<string, string> = { class: "rc-logo" };
+	if (a.href) {
+		out.href = a.href;
+		if (a.newTab) {
+			out.target = "_blank";
+			out.rel = "noopener noreferrer";
+		}
+	}
+	if (a.label) out["aria-label"] = a.label;
+	return out;
+}
+
+export const LogoItem = Node.create({
+	name: "logoItem",
+	atom: true,
+	selectable: true,
+
+	addAttributes() {
+		return Object.fromEntries(
+			Object.entries(DEFAULT_LOGO_ITEM).map(([k, v]) => [k, attr(v)]),
+		);
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "a.rc-logo, span.rc-logo",
+				priority: 60,
+				getAttrs: (el) => {
+					const e = el as HTMLElement;
+					const img = e.querySelector("img");
+					if (!img) return false;
+					return normalizeLogoItem({
+						src: img.getAttribute("src"),
+						alt: img.getAttribute("alt"),
+						decorative: img.getAttribute("data-decorative"),
+						href: e.getAttribute("href"),
+						newTab: e.getAttribute("target") === "_blank",
+						label: e.getAttribute("aria-label"),
+					});
+				},
+			},
+		];
+	},
+	renderHTML({ node }) {
+		const a = normalizeLogoItem(node.attrs);
+		if (!a.src) {
+			return ["span", { class: "rc-logo rc-logo-empty" }];
+		}
+		const img: DOMOutputSpec = [
+			"img",
+			{ class: "rc-logo-img", ...aboutImageAttrs(a) },
+		];
+		return a.href
+			? (["a", logoItemAttrs(a), img] as DOMOutputSpec)
+			: (["span", logoItemAttrs(a), img] as DOMOutputSpec);
+	},
+});
+
+// ---------- Gallery ----------
+
+export const GALLERY_COLS = [2, 3, 4] as const;
+export const GALLERY_MOBILE = ["grid", "scroll"] as const;
+export type GalleryMobile = (typeof GALLERY_MOBILE)[number];
+
+export type AboutGalleryAttrs = {
+	cols: number;
+	mobile: GalleryMobile;
+	lightbox: boolean;
+};
+export const DEFAULT_ABOUT_GALLERY: AboutGalleryAttrs = {
+	cols: 3,
+	mobile: "grid",
+	lightbox: true,
+};
+
+export function normalizeAboutGallery(
+	raw: Partial<Record<string, unknown>>,
+): AboutGalleryAttrs {
+	const cols = Number(raw.cols);
+	return {
+		cols: GALLERY_COLS.includes(cols as (typeof GALLERY_COLS)[number])
+			? cols
+			: 3,
+		mobile: oneOf(raw.mobile, GALLERY_MOBILE, "grid"),
+		lightbox: raw.lightbox === undefined ? true : aboutBool(raw.lightbox),
+	};
+}
+
+export function aboutGalleryAttrs(
+	a: AboutGalleryAttrs,
+): Record<string, string> {
+	const out: Record<string, string> = { class: "rc-gallery" };
+	if (a.cols !== 3) out["data-cols"] = String(a.cols);
+	if (a.mobile !== "grid") out["data-mobile"] = a.mobile;
+	if (!a.lightbox) out["data-lightbox"] = "false";
+	else out["data-lightbox"] = "true";
+	return out;
+}
+
+export const AboutGallery = Node.create({
+	name: "aboutGallery",
+	group: "block",
+	content: "galleryItem+",
+
+	addAttributes() {
+		return Object.fromEntries(
+			Object.entries(DEFAULT_ABOUT_GALLERY).map(([k, v]) => [k, attr(v)]),
+		);
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "div.rc-gallery",
+				getAttrs: (el) => {
+					const e = el as HTMLElement;
+					return normalizeAboutGallery({
+						cols: e.getAttribute("data-cols"),
+						mobile: e.getAttribute("data-mobile"),
+						lightbox: e.getAttribute("data-lightbox"),
+					});
+				},
+			},
+		];
+	},
+	renderHTML({ node }) {
+		return ["div", aboutGalleryAttrs(normalizeAboutGallery(node.attrs)), 0];
+	},
+});
+
+export type GalleryItemAttrs = AboutImageAttrs & {
+	caption: string;
+	href: string | null;
+};
+
+export const DEFAULT_GALLERY_ITEM: GalleryItemAttrs = {
+	...DEFAULT_ABOUT_IMAGE,
+	caption: "",
+	href: null,
+};
+
+export function normalizeGalleryItem(
+	raw: Partial<Record<string, unknown>>,
+): GalleryItemAttrs {
+	return {
+		...normalizeAboutImage(raw),
+		caption: aboutText(raw.caption, 200),
+		href: isSafeHref(raw.href) ? String(raw.href).trim() : null,
+	};
+}
+
+export const GalleryItem = Node.create({
+	name: "galleryItem",
+	atom: true,
+	selectable: true,
+
+	addAttributes() {
+		return Object.fromEntries(
+			Object.entries(DEFAULT_GALLERY_ITEM).map(([k, v]) => [k, attr(v)]),
+		);
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "figure.rc-gal-item, a.rc-gal-link > figure.rc-gal-item",
+				getAttrs: (el) => {
+					const e = el as HTMLElement;
+					const fig = e.matches("figure") ? e : e.querySelector("figure");
+					const img = fig?.querySelector("img");
+					if (!img) return false;
+					const link = e.closest("a.rc-gal-link");
+					return normalizeGalleryItem({
+						src: img.getAttribute("src"),
+						alt: img.getAttribute("alt"),
+						decorative: img.getAttribute("data-decorative"),
+						caption: fig?.querySelector("figcaption")?.textContent,
+						href: link?.getAttribute("href"),
+					});
+				},
+			},
+		];
+	},
+	renderHTML({ node }) {
+		const a = normalizeGalleryItem(node.attrs);
+		if (!a.src) {
+			return ["figure", { class: "rc-gal-item rc-gal-empty" }];
+		}
+		const kids: DOMOutputSpec[] = [
+			["img", { class: "rc-gal-img", ...aboutImageAttrs(a) }],
+		];
+		if (a.caption) {
+			kids.push(["figcaption", { class: "rc-gal-cap" }, a.caption]);
+		}
+		const fig: DOMOutputSpec = ["figure", { class: "rc-gal-item" }, ...kids];
+		return a.href
+			? ([
+					"a",
+					{
+						class: "rc-gal-link",
+						href: a.href,
+						...(isSafeHref(a.href) && /^https?:/i.test(a.href)
+							? { target: "_blank", rel: "noopener noreferrer" }
+							: {}),
+					},
+					fig,
+				] as DOMOutputSpec)
+			: fig;
+	},
+});
+
+// ---------- Map ----------
+
+export const MAP_PROVIDERS = ["google", "osm"] as const;
+export type MapProvider = (typeof MAP_PROVIDERS)[number];
+
+/**
+ * Accept a Google Maps or OpenStreetMap embed/page URL and return the
+ * normalized embed src, or null. Only https on approved hosts.
+ */
+export function parseMapUrl(input: unknown): {
+	provider: MapProvider;
+	src: string;
+} | null {
+	if (typeof input !== "string") return null;
+	let url: URL;
+	try {
+		url = new URL(input.trim());
+	} catch {
+		return null;
+	}
+	if (url.protocol !== "https:") return null;
+	const host = url.hostname.toLowerCase();
+	const path = url.pathname;
+	if (
+		(host === "google.com" || host.endsWith(".google.com")) &&
+		(path.startsWith("/maps/embed") ||
+			(path.startsWith("/maps") && url.searchParams.get("output") === "embed"))
+	) {
+		return { provider: "google", src: url.toString() };
+	}
+	if (host === "openstreetmap.org" || host === "www.openstreetmap.org") {
+		if (path.startsWith("/export/embed")) {
+			return { provider: "osm", src: url.toString() };
+		}
+	}
+	return null;
+}
+
+export type AboutMapAttrs = { src: string | null; title: string };
+export const DEFAULT_ABOUT_MAP: AboutMapAttrs = { src: null, title: "" };
+
+export function normalizeAboutMap(
+	raw: Partial<Record<string, unknown>>,
+): AboutMapAttrs {
+	const parsed = parseMapUrl(raw.src);
+	return {
+		src: parsed ? parsed.src : null,
+		title: aboutText(raw.title, 200),
+	};
+}
+
+export const AboutMap = Node.create({
+	name: "aboutMap",
+	group: "block",
+	atom: true,
+	selectable: true,
+	draggable: true,
+
+	addAttributes() {
+		return Object.fromEntries(
+			Object.entries(DEFAULT_ABOUT_MAP).map(([k, v]) => [k, attr(v)]),
+		);
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "div.rc-map",
+				getAttrs: (el) => {
+					const e = el as HTMLElement;
+					const iframe = e.querySelector("iframe");
+					return normalizeAboutMap({
+						src: iframe?.getAttribute("src"),
+						title:
+							iframe?.getAttribute("title") ?? e.getAttribute("data-title"),
+					});
+				},
+			},
+		];
+	},
+	renderHTML({ node }) {
+		const a = normalizeAboutMap(node.attrs);
+		if (!a.src) return ["div", { class: "rc-map rc-map-empty" }];
+		return [
+			"div",
+			{ class: "rc-map", "data-provider": parseMapUrl(a.src)?.provider },
+			[
+				"iframe",
+				{
+					src: a.src,
+					title: a.title || "Map",
+					loading: "lazy",
+					allowfullscreen: "true",
+					referrerpolicy: "strict-origin-when-cross-origin",
+				},
+			],
+		];
+	},
+});
+
+// ---------- Social links ----------
+
+export const SOCIAL_NETS = [
+	"facebook",
+	"instagram",
+	"whatsapp",
+	"youtube",
+	"x",
+	"telegram",
+	"tiktok",
+	"website",
+	"email",
+] as const;
+export type SocialNet = (typeof SOCIAL_NETS)[number];
+
+/** Filled brand glyphs (simple-icons); website/email use stroke icons. */
+const SOCIAL_PATHS: Record<SocialNet, { d: string; stroke?: boolean }> = {
+	facebook: {
+		d: "M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z",
+	},
+	instagram: {
+		d: "M12 0C8.74 0 8.333.015 7.053.072 5.775.132 4.905.333 4.14.63c-.789.306-1.459.717-2.126 1.384S.935 3.35.63 4.14C.333 4.905.131 5.775.072 7.053.012 8.333 0 8.74 0 12s.015 3.667.072 4.947c.06 1.277.261 2.148.558 2.913.306.788.717 1.459 1.384 2.126.667.666 1.336 1.079 2.126 1.384.766.296 1.636.499 2.913.558C8.333 23.988 8.74 24 12 24s3.667-.015 4.947-.072c1.277-.06 2.148-.262 2.913-.558.788-.306 1.459-.718 2.126-1.384.666-.667 1.079-1.335 1.384-2.126.296-.765.499-1.636.558-2.913.06-1.28.072-1.687.072-4.947s-.015-3.667-.072-4.947c-.06-1.277-.262-2.149-.558-2.913-.306-.789-.718-1.459-1.384-2.126C21.319 1.347 20.651.935 19.86.63c-.765-.297-1.636-.499-2.913-.558C15.667.012 15.26 0 12 0zm0 2.16c3.203 0 3.585.016 4.85.071 1.17.055 1.805.249 2.227.415.562.217.96.477 1.382.896.419.42.679.819.896 1.381.164.422.36 1.057.413 2.227.057 1.266.07 1.646.07 4.85s-.015 3.585-.074 4.85c-.061 1.17-.256 1.805-.421 2.227-.224.562-.479.96-.899 1.382-.419.419-.824.679-1.38.896-.42.164-1.065.36-2.235.413-1.274.057-1.649.07-4.859.07-3.211 0-3.586-.015-4.859-.074-1.171-.061-1.816-.256-2.236-.421-.569-.224-.96-.479-1.379-.899-.421-.419-.69-.824-.9-1.38-.165-.42-.359-1.065-.42-2.235-.045-1.26-.061-1.649-.061-4.844 0-3.196.016-3.586.061-4.861.061-1.17.255-1.814.42-2.234.21-.57.479-.96.9-1.381.419-.419.81-.689 1.379-.898.42-.166 1.051-.361 2.221-.421 1.275-.045 1.65-.06 4.859-.06l.045.03zm0 3.678a6.162 6.162 0 100 12.324 6.162 6.162 0 000-12.324zM12 16c-2.21 0-4-1.79-4-4s1.79-4 4-4 4 1.79 4 4-1.79 4-4 4zm7.846-10.405a1.441 1.441 0 01-2.88 0 1.44 1.44 0 012.88 0z",
+	},
+	whatsapp: {
+		d: "M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z",
+	},
+	youtube: {
+		d: "M23.498 6.186a3.016 3.016 0 00-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 00.502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 002.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 002.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z",
+	},
+	x: {
+		d: "M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z",
+	},
+	telegram: {
+		d: "M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z",
+	},
+	tiktok: {
+		d: "M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z",
+	},
+	website: {
+		d: "M12 21a9.004 9.004 0 0 0 8.716-6.747M12 21a9.004 9.004 0 0 1-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 0 1 7.843 4.582M12 3a8.997 8.997 0 0 0-7.843 4.582m15.686 0A11.953 11.953 0 0 1 12 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0 1 21 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0 1 12 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 0 1 3 12c0-1.605.42-3.113 1.157-4.418",
+		stroke: true,
+	},
+	email: {
+		d: "M21.75 6.75v10.5a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0 0 19.5 4.5h-15a2.25 2.25 0 0 0-2.25 2.25m19.5 0v.243a2.25 2.25 0 0 1-1.07 1.916l-7.5 4.615a2.25 2.25 0 0 1-2.36 0L3.32 8.91a2.25 2.25 0 0 1-1.07-1.916V6.75",
+		stroke: true,
+	},
+};
+
+/** Guess the network from a pasted profile URL (editor convenience). */
+export function socialNetFromHref(href: string | null): SocialNet {
+	if (!href) return "website";
+	const h = href.toLowerCase();
+	if (h.includes("facebook.com") || h.includes("fb.com")) return "facebook";
+	if (h.includes("instagram.com")) return "instagram";
+	if (h.includes("wa.me") || h.includes("whatsapp.com")) return "whatsapp";
+	if (h.includes("youtube.com") || h.includes("youtu.be")) return "youtube";
+	if (h.includes("x.com") || h.includes("twitter.com")) return "x";
+	if (h.includes("t.me") || h.includes("telegram.")) return "telegram";
+	if (h.includes("tiktok.com")) return "tiktok";
+	if (h.startsWith("mailto:")) return "email";
+	return "website";
+}
+
+export type SocialItemAttrs = { net: SocialNet; href: string | null };
+export const DEFAULT_SOCIAL_ITEM: SocialItemAttrs = {
+	net: "website",
+	href: null,
+};
+
+export function normalizeSocialItem(
+	raw: Partial<Record<string, unknown>>,
+): SocialItemAttrs {
+	const href = isSafeHref(raw.href) ? String(raw.href).trim() : null;
+	const net = oneOf(raw.net, SOCIAL_NETS, "website");
+	return {
+		net: net === "website" && href ? socialNetFromHref(href) : net,
+		href,
+	};
+}
+
+export function socialItemSvg(net: SocialNet): DOMOutputSpec {
+	const p = SOCIAL_PATHS[net] ?? SOCIAL_PATHS.website;
+	return [
+		"svg",
+		{
+			class: "rc-soc-svg",
+			viewBox: "0 0 24 24",
+			"aria-hidden": "true",
+			...(p.stroke
+				? {
+						fill: "none",
+						stroke: "currentColor",
+						"stroke-width": "1.7",
+						"stroke-linecap": "round",
+						"stroke-linejoin": "round",
+					}
+				: { fill: "currentColor" }),
+		},
+		["path", { d: p.d }],
+	];
+}
+
+export const SocialItem = Node.create({
+	name: "socialItem",
+	atom: true,
+	selectable: true,
+
+	addAttributes() {
+		return Object.fromEntries(
+			Object.entries(DEFAULT_SOCIAL_ITEM).map(([k, v]) => [k, attr(v)]),
+		);
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "a.rc-soc",
+				priority: 60,
+				getAttrs: (el) => {
+					const e = el as HTMLElement;
+					return normalizeSocialItem({
+						net: e.getAttribute("data-net"),
+						href: e.getAttribute("href"),
+					});
+				},
+			},
+		];
+	},
+	renderHTML({ node }) {
+		const a = normalizeSocialItem(node.attrs);
+		if (!a.href) return ["span", { class: "rc-soc rc-soc-empty" }];
+		const external = /^https?:/i.test(a.href);
+		return [
+			"a",
+			{
+				class: "rc-soc",
+				"data-net": a.net,
+				href: a.href,
+				"aria-label": a.net,
+				...(external ? { target: "_blank", rel: "noopener noreferrer" } : {}),
+			},
+			socialItemSvg(a.net),
+		];
+	},
+});
+
+export const AboutSocial = Node.create({
+	name: "aboutSocial",
+	group: "block",
+	content: "socialItem+",
+
+	parseHTML() {
+		return [{ tag: "div.rc-social" }];
+	},
+	renderHTML() {
+		return ["div", { class: "rc-social" }, 0];
+	},
+});
+
+// ---------- Icon ----------
+
+export const ICON_SIZES = ["sm", "md", "lg", "xl"] as const;
+export type IconSize = (typeof ICON_SIZES)[number];
+
+export type AboutIconAttrs = {
+	icon: string;
+	size: IconSize;
+	color: string;
+	href: string | null;
+};
+export const DEFAULT_ABOUT_ICON: AboutIconAttrs = {
+	icon: "star",
+	size: "md",
+	color: "",
+	href: null,
+};
+
+const ICON_NAME_VALUE = /^[a-z][a-z0-9-]{1,30}$/;
+
+export function normalizeAboutIcon(
+	raw: Partial<Record<string, unknown>>,
+): AboutIconAttrs {
+	const icon =
+		typeof raw.icon === "string" &&
+		ICON_NAME_VALUE.test(raw.icon) &&
+		(ICON_NAMES as readonly string[]).includes(raw.icon)
+			? raw.icon
+			: "star";
+	return {
+		icon,
+		size: oneOf(raw.size, ICON_SIZES, "md"),
+		color: colorOrEmpty(raw.color),
+		href: isSafeHref(raw.href) ? String(raw.href).trim() : null,
+	};
+}
+
+export function aboutIconAttrs(a: AboutIconAttrs): Record<string, string> {
+	const out: Record<string, string> = {
+		class: `rc-icon rc-icon-${a.size}`,
+		"data-icon": a.icon,
+	};
+	if (a.color) out.style = `--ic: ${a.color};`;
+	if (a.href) {
+		out.href = a.href;
+		if (/^https?:/i.test(a.href)) {
+			out.target = "_blank";
+			out.rel = "noopener noreferrer";
+		}
+	}
+	return out;
+}
+
+export const AboutIcon = Node.create({
+	name: "aboutIcon",
+	group: "block",
+	atom: true,
+	selectable: true,
+
+	addAttributes() {
+		return Object.fromEntries(
+			Object.entries(DEFAULT_ABOUT_ICON).map(([k, v]) => [k, attr(v)]),
+		);
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "a.rc-icon, span.rc-icon",
+				priority: 60,
+				getAttrs: (el) => {
+					const e = el as HTMLElement;
+					return normalizeAboutIcon({
+						icon: e.getAttribute("data-icon"),
+						size: /rc-icon-(sm|md|lg|xl)/.exec(e.className)?.[1],
+						color: /--ic:\s*([^;]+)/.exec(e.getAttribute("style") ?? "")?.[1],
+						href: e.getAttribute("href"),
+					});
+				},
+			},
+		];
+	},
+	renderHTML({ node }) {
+		const a = normalizeAboutIcon(node.attrs);
+		const attrs = aboutIconAttrs(a);
+		const inner: DOMOutputSpec = [
+			"span",
+			{ class: "rc-icon-glyph", "aria-hidden": "true" },
+		];
+		if (a.href) {
+			return [
+				"a",
+				{ ...attrs, href: a.href, "aria-label": a.icon },
+				inner,
+			] as DOMOutputSpec;
+		}
+		return ["span", { ...attrs, role: "img", "aria-label": a.icon }, inner];
+	},
+});
+
+// ---------- Shapes ----------
+
+export const SHAPE_KINDS = ["rect", "circle", "line"] as const;
+export type ShapeKind = (typeof SHAPE_KINDS)[number];
+
+export type AboutShapeAttrs = {
+	shape: ShapeKind;
+	color: string;
+	border: string;
+	opacity: number;
+};
+export const DEFAULT_ABOUT_SHAPE: AboutShapeAttrs = {
+	shape: "rect",
+	color: "",
+	border: "",
+	opacity: 100,
+};
+
+export function normalizeAboutShape(
+	raw: Partial<Record<string, unknown>>,
+): AboutShapeAttrs {
+	return {
+		shape: oneOf(raw.shape, SHAPE_KINDS, "rect"),
+		color: colorOrEmpty(raw.color),
+		border: colorOrEmpty(raw.border),
+		opacity: clampNumber(raw.opacity, 5, 100, 100, 0),
+	};
+}
+
+export function aboutShapeAttrs(a: AboutShapeAttrs): Record<string, string> {
+	const out: Record<string, string> = {
+		class: `rc-shape rc-shape-${a.shape}`,
+		"aria-hidden": "true",
+	};
+	const style: string[] = [];
+	if (a.color) style.push(`--sc: ${a.color};`);
+	if (a.border) style.push(`--sb: ${a.border};`);
+	if (a.opacity < 100) style.push(`--so: ${a.opacity / 100};`);
+	if (style.length) out.style = style.join(" ");
+	return out;
+}
+
+export const AboutShape = Node.create({
+	name: "aboutShape",
+	group: "block",
+	atom: true,
+	selectable: true,
+
+	addAttributes() {
+		return Object.fromEntries(
+			Object.entries(DEFAULT_ABOUT_SHAPE).map(([k, v]) => [k, attr(v)]),
+		);
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "div.rc-shape",
+				getAttrs: (el) => {
+					const e = el as HTMLElement;
+					const style = e.getAttribute("style") ?? "";
+					return normalizeAboutShape({
+						shape: /rc-shape-(rect|circle|line)/.exec(e.className)?.[1],
+						color: /--sc:\s*([^;]+)/.exec(style)?.[1],
+						border: /--sb:\s*([^;]+)/.exec(style)?.[1],
+						opacity: /--so:\s*([\d.]+)/.exec(style)?.[1]
+							? Number(/--so:\s*([\d.]+)/.exec(style)?.[1]) * 100
+							: undefined,
+					});
+				},
+			},
+		];
+	},
+	renderHTML({ node }) {
+		return ["div", aboutShapeAttrs(normalizeAboutShape(node.attrs))];
+	},
+});
+
+// ---------- Table of contents ----------
+
+export const TOC_LEVELS = [
+	[1, 2],
+	[2, 3],
+	[2, 4],
+	[3, 3],
+] as const;
+
+export type AboutTocAttrs = { from: number; to: number; title: string };
+export const DEFAULT_ABOUT_TOC: AboutTocAttrs = { from: 2, to: 3, title: "" };
+
+export function normalizeAboutToc(
+	raw: Partial<Record<string, unknown>>,
+): AboutTocAttrs {
+	const from = clampNumber(raw.from, 1, 6, 2, 0);
+	const to = clampNumber(raw.to, 1, 6, 3, 0);
+	return {
+		from: Math.min(from, to),
+		to: Math.max(from, to),
+		title: aboutText(raw.title, 120),
+	};
+}
+
+export function aboutTocAttrs(a: AboutTocAttrs): Record<string, string> {
+	const out: Record<string, string> = {
+		class: "rc-toc",
+		"data-from": String(a.from),
+		"data-to": String(a.to),
+	};
+	if (a.title) out["data-title"] = a.title;
+	return out;
+}
+
+/**
+ * Marker node — renderRichPage replaces it with the generated list built
+ * from the page's headings (ids are assigned at render time only).
+ */
+export const AboutToc = Node.create({
+	name: "aboutToc",
+	group: "block",
+	atom: true,
+	selectable: true,
+
+	addAttributes() {
+		return Object.fromEntries(
+			Object.entries(DEFAULT_ABOUT_TOC).map(([k, v]) => [k, attr(v)]),
+		);
+	},
+
+	parseHTML() {
+		return [
+			{
+				tag: "nav.rc-toc",
+				getAttrs: (el) => {
+					const e = el as HTMLElement;
+					return normalizeAboutToc({
+						from: e.getAttribute("data-from"),
+						to: e.getAttribute("data-to"),
+						title: e.getAttribute("data-title"),
+					});
+				},
+			},
+		];
+	},
+	renderHTML({ node }) {
+		return ["nav", aboutTocAttrs(normalizeAboutToc(node.attrs))];
+	},
+});
+
+// ============================================================
+// Insert commands — every About block gets a ready-made skeleton
+// ============================================================
+
+export const ABOUT_BLOCK_KINDS = [
+	"timeline",
+	"stats",
+	"quote",
+	"faq",
+	"logos",
+	"gallery",
+	"map",
+	"social",
+	"icon",
+	"shape",
+	"toc",
+] as const;
+export type AboutBlockKind = (typeof ABOUT_BLOCK_KINDS)[number];
+
+function aboutSkeleton(schema: Schema, kind: AboutBlockKind): PMNode | null {
+	const n = (name: string) => schema.nodes[name];
+	const p = () => n("paragraph")?.create() ?? null;
+	const para = p();
+	if (!para) return null;
+	switch (kind) {
+		case "timeline":
+			return (
+				n("aboutTimeline")?.create(null, [
+					n("timelineItem")?.create(null, [
+						n("tlHead")?.create(null, [
+							n("tlWhen")?.create(),
+							n("tlTitle")?.create(),
+						]),
+						para,
+					]),
+				]) ?? null
+			);
+		case "stats":
+			return (
+				n("aboutStats")?.create(null, [
+					n("statItem")?.create(null, [
+						n("statNum")?.create(),
+						n("statLabel")?.create(),
+					]),
+				]) ?? null
+			);
+		case "quote":
+			return (
+				n("aboutQuote")?.create(null, [
+					n("quoteText")?.create(),
+					n("quoteWho")?.create(null, [
+						n("quoteName")?.create(),
+						n("quoteRole")?.create(),
+					]),
+				]) ?? null
+			);
+		case "faq":
+			return (
+				n("aboutFaq")?.create({ first: true }, [
+					n("faqItem")?.create(null, [
+						n("faqQ")?.create(),
+						n("faqA")?.create(null, [para]),
+					]),
+				]) ?? null
+			);
+		case "logos":
+			return n("aboutLogos")?.create(null, [n("logoItem")?.create()]) ?? null;
+		case "gallery":
+			return (
+				n("aboutGallery")?.create(null, [n("galleryItem")?.create()]) ?? null
+			);
+		case "map":
+			return n("aboutMap")?.create() ?? null;
+		case "social":
+			return (
+				n("aboutSocial")?.create(null, [n("socialItem")?.create()]) ?? null
+			);
+		case "icon":
+			return n("aboutIcon")?.create() ?? null;
+		case "shape":
+			return n("aboutShape")?.create() ?? null;
+		case "toc":
+			return n("aboutToc")?.create() ?? null;
+	}
+}
+
+/** `insertAboutBlock("stats")` — drops a ready skeleton at the caret. */
+export const AboutBlockInserts = Extension.create({
+	name: "aboutBlockInserts",
+
+	addCommands() {
+		return {
+			insertAboutBlock:
+				(kind: AboutBlockKind) =>
+				({ state, tr, dispatch }) => {
+					const node = aboutSkeleton(state.schema, kind);
+					if (!node) return false;
+					if (dispatch) tr.replaceSelectionWith(node);
+					return true;
+				},
+		};
+	},
+});
+
+// ============================================================
+// Extension list
+// ============================================================
+
 export function createRichPageExtensions(): AnyExtension[] {
 	return [
 		RichPageDocument,
@@ -2468,6 +3818,35 @@ export function createRichPageExtensions(): AnyExtension[] {
 		ButtonGroupCommands,
 		TextBox,
 		FreeItem,
+		Timeline,
+		TimelineItem,
+		TlHead,
+		TlWhen,
+		TlTitle,
+		AboutStats,
+		StatItem,
+		StatNum,
+		StatLabel,
+		AboutQuote,
+		QuoteText,
+		QuoteWho,
+		QuoteName,
+		QuoteRole,
+		AboutFaq,
+		FaqItem,
+		FaqQ,
+		FaqA,
+		AboutLogos,
+		LogoItem,
+		AboutGallery,
+		GalleryItem,
+		AboutMap,
+		SocialItem,
+		AboutSocial,
+		AboutIcon,
+		AboutShape,
+		AboutToc,
+		AboutBlockInserts,
 	];
 }
 
@@ -2504,6 +3883,41 @@ export const RICH_PAGE_CLASSES = [
 	"rc-card-icon",
 	"rc-card-btn",
 	"rc-free-item",
+	"rc-tl",
+	"rc-tl-item",
+	"rc-tl-head",
+	"rc-tl-when",
+	"rc-tl-title",
+	"rc-stats",
+	"rc-stat",
+	"rc-stat-num",
+	"rc-stat-label",
+	"rc-quote",
+	"rc-quote-text",
+	"rc-quote-who",
+	"rc-quote-name",
+	"rc-quote-role",
+	"rc-quote-photo",
+	"rc-faq",
+	"rc-faq-item",
+	"rc-faq-q",
+	"rc-faq-a",
+	"rc-logos",
+	"rc-logo",
+	"rc-logo-img",
+	"rc-gallery",
+	"rc-gal-item",
+	"rc-gal-img",
+	"rc-gal-cap",
+	"rc-gal-link",
+	"rc-map",
+	"rc-social",
+	"rc-soc",
+	"rc-soc-svg",
+	"rc-icon",
+	"rc-icon-glyph",
+	"rc-shape",
+	"rc-toc",
 ] as const;
 
 export { mergeAttributes };
