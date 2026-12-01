@@ -11,6 +11,8 @@ import type {
   AboutDto,
   AboutPage,
   AboutPartnerDto,
+  AboutRichVersionDetail,
+  AboutRichVersionSummary,
   AboutTeamMemberDto,
 } from "@/types/about"
 import type { FeaturedPayload } from "@/types/featured"
@@ -83,6 +85,42 @@ const FEATURED_ABOUT_SCAN_SIZE = 200
 export async function getFeaturedAboutPages(): Promise<AboutDto[]> {
   const page = await getAboutList(0, FEATURED_ABOUT_SCAN_SIZE)
   return page.content.filter((dto) => dto.featured && dto.id != null)
+}
+
+// ─── Rich page version history ───────────────────────────────────────────────
+// Admin-only routes (SecurityConfig pins them before the public GET matcher).
+
+export async function getAboutRichVersions(
+  id: number,
+): Promise<AboutRichVersionSummary[]> {
+  const { data } = await api.get<unknown>(`${BASE}/${id}/rich-versions`)
+  const list = unwrapApiData<unknown>(data)
+  return Array.isArray(list) ? (list as AboutRichVersionSummary[]) : []
+}
+
+export async function getAboutRichVersion(
+  id: number,
+  versionId: number,
+): Promise<AboutRichVersionDetail> {
+  const { data } = await api.get<unknown>(
+    `${BASE}/${id}/rich-versions/${versionId}`,
+  )
+  return unwrapApiData<AboutRichVersionDetail>(data)
+}
+
+/**
+ * Restoring applies the snapshot to the page and records a new RESTORE
+ * version — history is append-only. Returns the updated page (the caller
+ * re-seeds the editors from it).
+ */
+export async function restoreAboutRichVersion(
+  id: number,
+  versionId: number,
+): Promise<AboutDto> {
+  const { data } = await api.post<unknown>(
+    `${BASE}/${id}/rich-versions/${versionId}/restore`,
+  )
+  return normalizeAboutDto(unwrapApiData(data))
 }
 
 type AboutTeamPayload = {

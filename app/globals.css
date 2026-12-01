@@ -4,6 +4,10 @@
 
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+/* About page designer: the stylesheet shared with the website (lib/rich-page,
+   synced from khi-webiste) + editor-only chrome. */
+@import "../lib/rich-page/rich-page.css";
+@import "../components/about/rich-page/rich-page-editor.css";
 
 @custom-variant dark (&:is(.dark *));
 

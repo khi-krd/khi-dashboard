@@ -39,6 +39,7 @@ function normalizeContent(raw: unknown): AboutContentDto | null {
       coerceStr(o.seoDescription) ??
       coerceStr(o.seo_description),
     body: coerceStr(o.body),
+    richBody: coerceStr(o.richBody) ?? coerceStr(o.rich_body),
   }
 }
 
@@ -118,6 +119,7 @@ export function normalizeAboutDto(raw: unknown): AboutDto {
     ckbContent,
     kmrContent,
     stats: normalizeStats(o.stats),
+    richPublished: coerceBool(o.richPublished ?? o.rich_published, false),
     ...parseFeaturedFields(o),
     featureImageUrl:
       coerceStr(o.featureImageUrl) ?? coerceStr(o.feature_image_url),

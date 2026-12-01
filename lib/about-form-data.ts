@@ -26,13 +26,18 @@ export type AboutWritePayload = {
     subtitle?: string
     metaDescription?: string
     body?: string
+    /** Omitted → the backend keeps the stored document; "" clears it. */
+    richBody?: string
   }
   kmrContent?: {
     title?: string
     subtitle?: string
     metaDescription?: string
     body?: string
+    richBody?: string
   }
+  /** Omitted → the backend keeps the stored publish state. */
+  richPublished?: boolean
   stats?: Array<{
     labelCkb?: string
     labelKmr?: string

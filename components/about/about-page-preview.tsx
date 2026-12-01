@@ -14,6 +14,7 @@ import { aboutDisplayTitle } from "@/lib/about-normalize"
 import { formatCkbDigits } from "@/lib/intl-ckb"
 import { cn } from "@/lib/utils"
 import { NS } from "@/components/about/about-strings"
+import { AboutRichPagePreviewPanel } from "@/components/about/about-rich-page-card"
 import type { AboutDto } from "@/types/about"
 
 function stripHtml(html: string): string {
@@ -277,7 +278,9 @@ export function AboutPagePreview({
   return (
     <div className="space-y-8">
       <HeroPreview about={about} />
-      <AboutSections about={about} />
+      <AboutRichPagePreviewPanel about={about} />
+      {/* What the website shows while the rich page is unpublished. */}
+      {about.richPublished ? null : <AboutSections about={about} />}
     </div>
   )
 }

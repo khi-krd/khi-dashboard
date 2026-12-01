@@ -24,3 +24,16 @@ export const notoSansArabic = NotoSansArabic({
   display: "swap",
   variable: "--font-noto-arabic",
 })
+
+/**
+ * The website's exact Vazirmatn setup (arabic + latin, 400–700) for the About
+ * page designer canvas, so bold text and headings render with the same weights
+ * the public page uses. Scoped by its CSS variable — the dashboard UI keeps
+ * `vazirmatn` above.
+ */
+export const rcVazirmatn = Vazirmatn({
+  subsets: ["arabic", "latin"],
+  weight: ["400", "500", "600", "700"],
+  display: "swap",
+  variable: "--font-rc-vazirmatn",
+})

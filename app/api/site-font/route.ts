@@ -25,6 +25,11 @@ function allowedFontHosts(): Set<string> {
     // The media bucket the website itself is built to load from.
     "s3-khiwebsite.s3.us-east-1.amazonaws.com",
   ])
+  // The public media host the backend uploads to (e.g. the R2 bucket that
+  // holds the site's typefaces). Runtime env, set in the compose file.
+  for (const host of (process.env.MEDIA_HOST ?? "").split(",")) {
+    if (host.trim()) hosts.add(host.trim().toLowerCase())
+  }
   for (const envUrl of [
     process.env.API_PROXY_TARGET,
     process.env.NEXT_PUBLIC_API_DIRECT_URL,

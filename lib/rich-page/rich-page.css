@@ -1,0 +1,568 @@
+/* ==========================================================================
+   KHI rich page — the ONE stylesheet for About-page rich content.
+
+   Copied byte-for-byte to khi-dashboard/lib/rich-page/ (see schema.ts). The
+   dashboard editor canvas and the public page both render
+       .rc-viewport > .rc-shell > .rc-doc[lang][dir]
+   with this file, so the two cannot drift apart.
+
+   Responsive rules use CONTAINER queries on .rc-viewport instead of media
+   queries: on the website .rc-viewport spans the browser window, in the
+   dashboard it is the Desktop / Tablet / Mobile device frame — the same rule
+   fires at the same width in both.
+       mobile  < 40rem (640px)   tablet 40–64rem   desktop >= 64rem (1024px)
+
+   Unlayered on purpose: it must beat both apps' Tailwind `@layer base`
+   element defaults (fonts, margins, img display).
+   Tokens come from each app (website: site tokens, dashboard: the same
+   values + the site's font/colour settings); the defaults below are the
+   site's own default theme.
+   ========================================================================== */
+
+:where(.rc-viewport) {
+	--rc-bg: #f7f4ec;
+	--rc-surface: #fcfbf7;
+	--rc-sunken: #ebe6db;
+	--rc-fg: #1a1813;
+	--rc-muted: #696158;
+	--rc-border: #e2ddd0;
+	--rc-border-strong: #877f73;
+	--rc-ring: #1a1813;
+	--rc-radius: 0px;
+	--rc-radius-image: 0.75rem;
+	--rc-text-body: 1.0625rem;
+	--rc-text-h2: 1.75rem;
+	--rc-text-h3: 1.375rem;
+	--rc-text-card-title: 1.125rem;
+	--rc-text-small: 0.875rem;
+	--rc-font-body: system-ui, sans-serif;
+	--rc-font-heading: var(--rc-font-body);
+	/* Reading measure (~65–75 characters) and the wider track for cards. */
+	--rc-measure: 68ch;
+	--rc-wide: 72rem;
+}
+
+.rc-viewport {
+	container: rc / inline-size;
+	background-color: var(--rc-bg);
+	color: var(--rc-fg);
+}
+
+/* ---- Page shell: gutters + vertical padding (mirrors the About sections) */
+.rc-shell {
+	--rc-gutter: 1rem;
+	padding: 2.5rem var(--rc-gutter) 3.5rem;
+}
+@container rc (min-width: 40rem) {
+	.rc-shell {
+		--rc-gutter: 1.5rem;
+		padding-block: 3.5rem 4.5rem;
+	}
+}
+@container rc (min-width: 64rem) {
+	.rc-shell {
+		--rc-gutter: 2.5rem;
+		padding-block: 4rem 5rem;
+	}
+}
+@container rc (min-width: 80rem) {
+	.rc-shell {
+		--rc-gutter: 3rem;
+	}
+}
+
+/* ---- Document ----------------------------------------------------------- */
+.rc-doc {
+	--rc-leading: 1.65;
+	--rc-leading-heading: 1.18;
+	position: relative;
+	/* Behind-text images (z-index:-1) paint above the page, under the text. */
+	isolation: isolate;
+	max-inline-size: var(--rc-measure);
+	margin-inline: auto;
+	font-family: var(--rc-font-body);
+	font-size: var(--rc-text-body);
+	font-weight: 400;
+	line-height: var(--rc-leading);
+	color: var(--rc-fg);
+	overflow-wrap: break-word;
+	outline: none;
+}
+/* ProseMirror edits with white-space: break-spaces (TipTap injects it on
+   .ProseMirror); the page uses the same so lines break and justify
+   identically. Two classes so it outranks that injected rule. */
+.rc-viewport .rc-doc {
+	white-space: break-spaces;
+	/* ProseMirror also switches ligatures off, which changes glyph widths and
+	   so line breaks; keep the page's normal ligatures in both. */
+	font-variant-ligatures: normal;
+	font-feature-settings: normal;
+}
+.rc-doc:lang(ckb) {
+	--rc-leading: 1.9;
+	--rc-leading-heading: 1.4;
+}
+/* Text elements take the document's font, whatever element defaults the host
+   app sets (the dashboard styles every p/span with its own UI font, which
+   would otherwise win over inheritance). Inline font-family from the editor's
+   font picker still applies — inline style outranks this. */
+.rc-doc,
+.rc-doc :where(div, article, ul, ol) {
+	font-family: var(--rc-font-body);
+	font-feature-settings: normal;
+}
+.rc-doc :where(p, li, span, a, strong, b, em, i, u, blockquote) {
+	font-family: inherit;
+	font-feature-settings: inherit;
+}
+/* Floats never run past the end of the document. */
+.rc-doc::after {
+	content: "";
+	display: block;
+	clear: both;
+}
+
+.rc-doc > * {
+	margin-block: 0;
+}
+.rc-doc > * + * {
+	margin-block-start: 1.1em;
+}
+
+.rc-doc :is(p, h2, h3, li, blockquote) {
+	/* Anchor for behind / in-front images positioned in % of the block. */
+	position: relative;
+}
+
+.rc-doc p {
+	margin: 0;
+	text-align: justify;
+	hyphens: auto;
+	-webkit-hyphens: auto;
+}
+.rc-doc > * + p {
+	margin-block-start: 1.1em;
+}
+/* Empty paragraphs are blank lines — keep their height. */
+.rc-doc p:empty::after {
+	content: "\00a0";
+}
+
+.rc-viewport .rc-doc :is(h2, h3) {
+	margin: 1.9em 0 0;
+	font-family: var(--rc-font-heading);
+	font-weight: 600;
+	line-height: var(--rc-leading-heading);
+	color: var(--rc-fg);
+	text-wrap: balance;
+	letter-spacing: normal;
+}
+.rc-viewport .rc-doc > :first-child:is(h2, h3) {
+	margin-block-start: 0;
+}
+.rc-viewport .rc-doc h2 {
+	font-size: var(--rc-text-h2);
+}
+.rc-viewport .rc-doc h3 {
+	font-size: var(--rc-text-h3);
+}
+
+.rc-doc strong {
+	font-weight: 700;
+}
+/* Italics are a Latin device; Arabic script has none. */
+.rc-doc em {
+	font-style: italic;
+}
+.rc-doc:lang(ckb) em {
+	font-style: normal;
+}
+.rc-doc u {
+	text-decoration: underline;
+	text-underline-offset: 0.2em;
+}
+
+.rc-doc a {
+	color: inherit;
+	text-decoration: underline;
+	text-decoration-color: var(--rc-border-strong);
+	text-underline-offset: 0.2em;
+}
+.rc-doc a:hover {
+	text-decoration-color: currentColor;
+}
+.rc-doc a:focus-visible {
+	outline: 2px solid var(--rc-ring);
+	outline-offset: 2px;
+}
+
+.rc-doc :is(ul, ol) {
+	margin: 0;
+	padding-inline-start: 1.5em;
+}
+.rc-doc ul {
+	list-style: disc;
+}
+.rc-doc ol {
+	list-style: decimal;
+}
+.rc-doc:lang(ckb) ol {
+	list-style-type: arabic-indic;
+}
+.rc-doc li {
+	margin-block-start: 0.4em;
+	text-align: justify;
+}
+.rc-doc li::marker {
+	color: var(--rc-muted);
+}
+.rc-doc li > p {
+	margin: 0;
+}
+
+.rc-doc blockquote {
+	margin: 0;
+	padding-inline-start: 1em;
+	border: 0;
+	border-inline-start: 2px solid var(--rc-border);
+	color: var(--rc-muted);
+}
+.rc-doc blockquote p {
+	text-align: start;
+}
+
+.rc-doc hr {
+	clear: both;
+	block-size: 0;
+	margin-block: 2.4em;
+	border: 0;
+	border-block-start: 1px solid var(--rc-border);
+}
+
+/* ---- Images: .rc-img (inline element anchored inside a block) ----------- */
+.rc-img {
+	--w: 100%;
+	--x: 0%;
+	--y: 0%;
+	--o: 1;
+	display: inline-block;
+	box-sizing: border-box;
+	inline-size: var(--w);
+	max-inline-size: 100%;
+	vertical-align: bottom;
+	opacity: var(--o);
+	line-height: 1.5;
+	text-indent: 0;
+}
+/* `.rc-doc` raises specificity above host-app element rules (the dashboard
+   caps every `.ProseMirror img` at 24rem for its other editors). */
+.rc-doc .rc-img > img {
+	display: block;
+	inline-size: 100%;
+	max-inline-size: 100%;
+	block-size: auto;
+	margin: 0;
+	border: 0;
+	border-radius: 0;
+}
+.rc-doc .rc-img[data-rounded] > img {
+	border-radius: var(--rc-radius-image);
+}
+.rc-img-cap {
+	display: block;
+	margin-block-start: 0.5em;
+	font-size: var(--rc-text-small);
+	line-height: 1.5;
+	color: var(--rc-muted);
+	text-align: center;
+}
+
+.rc-img[data-layout="inline"] {
+	vertical-align: middle;
+	margin-inline: 0.2em;
+}
+
+/* Wrap text — the side is PHYSICAL: each language shows exactly what the
+   editor placed, with no automatic mirroring. */
+.rc-img[data-layout="wrap-left"] {
+	float: left;
+	margin: 0.35em 1.5em 0.75em 0;
+}
+.rc-img[data-layout="wrap-right"] {
+	float: right;
+	margin: 0.35em 0 0.75em 1.5em;
+}
+
+/* Top and bottom — its own line. */
+.rc-img[data-layout="block"] {
+	display: block;
+	margin-block: 0.25em;
+}
+.rc-img[data-layout="block"][data-align="center"] {
+	margin-inline: auto;
+}
+.rc-img[data-layout="block"][data-align="left"] {
+	margin-left: 0;
+	margin-right: auto;
+}
+.rc-img[data-layout="block"][data-align="right"] {
+	margin-left: auto;
+	margin-right: 0;
+}
+
+/* Behind / in front of text — free position in % of the anchor block. */
+.rc-img:is([data-layout="behind"], [data-layout="front"]) {
+	position: absolute;
+	left: var(--x);
+	top: var(--y);
+	margin: 0;
+}
+.rc-img[data-layout="behind"] {
+	z-index: -1;
+	/* Text stays selectable and links stay clickable through it. */
+	pointer-events: none;
+}
+.rc-img[data-layout="front"] {
+	z-index: 2;
+}
+/* A soft halo in the page colour keeps text legible over a picture. */
+.rc-doc :is(p, h2, h3, li):has(> .rc-img[data-layout="behind"]),
+.rc-doc :is(p, h2, h3, li):has(> * > .rc-img[data-layout="behind"]) {
+	text-shadow:
+		0 0 0.12em var(--rc-bg),
+		0 0 0.3em var(--rc-bg),
+		0 0 0.6em var(--rc-bg);
+}
+
+/* ---- Video embed (YouTube / Vimeo) -------------------------------------- */
+.rc-video {
+	position: relative;
+	clear: both;
+	aspect-ratio: 16 / 9;
+	inline-size: 100%;
+	background-color: var(--rc-sunken);
+	overflow: hidden;
+}
+.rc-video iframe {
+	position: absolute;
+	inset: 0;
+	inline-size: 100%;
+	block-size: 100%;
+	border: 0;
+}
+.rc-doc > .rc-video {
+	margin-block: 1.6em;
+}
+
+/* ---- Cards -------------------------------------------------------------- */
+.rc-cards {
+	--cols: 3;
+	--rc-track: min(var(--rc-wide), 100cqi - 2 * var(--rc-gutter, 1rem));
+	clear: both;
+	display: grid;
+	grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+	gap: 1.25rem;
+	align-items: stretch;
+	/* Cards break out of the reading measure onto the wider track. */
+	inline-size: var(--rc-track);
+	margin-inline: calc((100% - var(--rc-track)) / 2);
+	margin-block: 1.6em;
+	padding: 0;
+	line-height: 1.6;
+}
+.rc-cards[data-columns="1"] {
+	--cols: 1;
+}
+.rc-cards[data-columns="2"] {
+	--cols: 2;
+}
+.rc-cards[data-columns="3"] {
+	--cols: 3;
+}
+.rc-cards[data-columns="4"] {
+	--cols: 4;
+}
+.rc-cards[data-ratio="1:1"] {
+	--rc-ratio: 1 / 1;
+}
+.rc-cards[data-ratio="4:3"] {
+	--rc-ratio: 4 / 3;
+}
+.rc-cards[data-ratio="16:9"] {
+	--rc-ratio: 16 / 9;
+}
+
+.rc-card {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+	margin: 0;
+	overflow: hidden;
+	border-radius: var(--rc-radius);
+	background-color: var(--rc-surface);
+	color: var(--rc-fg);
+}
+.rc-cards[data-variant="border"] .rc-card {
+	border: 1px solid var(--rc-border);
+}
+.rc-cards[data-variant="shadow"] .rc-card {
+	box-shadow:
+		0 1px 2px rgb(26 24 19 / 0.06),
+		0 8px 24px rgb(26 24 19 / 0.08);
+}
+.rc-cards[data-variant="plain"] .rc-card {
+	background-color: transparent;
+}
+
+.rc-card-media {
+	flex: none;
+	overflow: hidden;
+	aspect-ratio: var(--rc-ratio, auto);
+	background-color: var(--rc-sunken);
+}
+.rc-doc .rc-card-media img {
+	display: block;
+	inline-size: 100%;
+	block-size: 100%;
+	margin: 0;
+	border: 0;
+	object-fit: cover;
+	transition: transform 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+.rc-doc .rc-cards[data-ratio="original"] .rc-card-media img {
+	block-size: auto;
+}
+
+.rc-card-body {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 0.4em;
+	padding: 1rem 1.125rem 1.25rem;
+}
+.rc-cards[data-variant="plain"] .rc-card-body {
+	padding: 0.75rem 0 0;
+}
+.rc-viewport .rc-doc .rc-card-title {
+	margin: 0;
+	font-family: var(--rc-font-heading);
+	font-size: var(--rc-text-card-title);
+	font-weight: 600;
+	line-height: var(--rc-leading-heading);
+	color: var(--rc-fg);
+	text-wrap: balance;
+	overflow-wrap: anywhere;
+}
+.rc-doc .rc-card-text {
+	margin: 0;
+	font-size: var(--rc-text-small);
+	line-height: 1.65;
+	color: var(--rc-muted);
+	text-align: start;
+	hyphens: manual;
+}
+.rc-doc .rc-card-text:empty::after {
+	content: none;
+}
+
+/* Image beside the text. */
+.rc-cards[data-image="side"] .rc-card {
+	flex-direction: row;
+}
+.rc-cards[data-image="side"] .rc-card-media {
+	flex: 0 0 38%;
+	aspect-ratio: auto;
+	min-block-size: 100%;
+}
+.rc-doc .rc-cards[data-image="side"][data-ratio="original"] .rc-card-media img {
+	block-size: 100%;
+}
+
+/* Whole card clickable: a stretched link over the card; links inside the
+   description stay on top of it. */
+.rc-card-link {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	border-radius: inherit;
+}
+.rc-card-link:focus-visible {
+	outline: 2px solid var(--rc-ring);
+	outline-offset: -2px;
+}
+.rc-card-text a {
+	position: relative;
+	z-index: 2;
+}
+.rc-card:has(> .rc-card-link:hover) .rc-card-title {
+	text-decoration: underline;
+	text-decoration-color: var(--rc-border-strong);
+	text-underline-offset: 0.2em;
+}
+@media (hover: hover) and (pointer: fine) {
+	.rc-doc .rc-card:has(> .rc-card-link:hover) .rc-card-media img {
+		transform: scale(1.04);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.rc-doc .rc-card-media img {
+		transition: none;
+	}
+}
+
+/* ---- Tablet: 4 or 3 columns → 2 ---------------------------------------- */
+@container rc (max-width: 63.999rem) {
+	.rc-cards:is([data-columns="3"], [data-columns="4"]) {
+		--cols: 2;
+	}
+}
+
+/* ---- Mobile ------------------------------------------------------------- */
+@container rc (max-width: 39.999rem) {
+	/* Same specificity as the column / tablet rules above, so this wins. */
+	.rc-cards[data-columns] {
+		--cols: 1;
+		gap: 1rem;
+	}
+	.rc-cards[data-image="side"] .rc-card-media {
+		flex-basis: 34%;
+	}
+
+	/* Wrapped images go full width above the text they were next to. */
+	.rc-img:is([data-layout="wrap-left"], [data-layout="wrap-right"]) {
+		float: none;
+		display: block;
+		inline-size: 100%;
+		margin: 0 0 0.9em;
+	}
+	/* …unless the editor chose "keep size on mobile". */
+	.rc-img[data-layout="wrap-left"][data-mobile="keep"] {
+		inline-size: var(--w);
+		margin-right: auto;
+	}
+	.rc-img[data-layout="wrap-right"][data-mobile="keep"] {
+		inline-size: var(--w);
+		margin-left: auto;
+	}
+
+	/* Behind / in front: a normal image by default… */
+	.rc-img:is([data-layout="behind"], [data-layout="front"]):not(
+			[data-mobile="keep"]
+		) {
+		position: static;
+		display: block;
+		inline-size: 100%;
+		margin: 0 0 0.9em;
+		opacity: 1;
+		pointer-events: auto;
+	}
+	.rc-doc :is(p, h2, h3, li):has(> .rc-img[data-layout="behind"]:not([data-mobile="keep"])),
+	.rc-doc
+		:is(p, h2, h3, li):has(
+			> * > .rc-img[data-layout="behind"]:not([data-mobile="keep"])
+		) {
+		text-shadow: none;
+	}
+	/* …or kept in place, scaled with the paragraph ("keep"). */
+}

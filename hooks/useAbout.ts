@@ -20,8 +20,11 @@ import {
   getAboutTeamMembers,
   getAboutById,
   getAboutList,
+  getAboutRichVersion,
+  getAboutRichVersions,
   reorderAboutPartners,
   reorderAboutTeamMembers,
+  restoreAboutRichVersion,
   updateAboutPartner,
   updateAboutTeamMember,
   updateAbout,
@@ -127,6 +130,43 @@ export function useDeleteAboutMutation() {
     onSuccess: (_data, id) => {
       void queryClient.invalidateQueries({ queryKey: aboutKeys.lists() })
       queryClient.removeQueries({ queryKey: aboutKeys.detail(id) })
+    },
+  })
+}
+
+// ─── Rich page version history ───────────────────────────────────────────────
+
+export function useAboutRichVersions(id: number, enabled = true) {
+  return useQuery({
+    queryKey: aboutKeys.versions(id),
+    queryFn: () => getAboutRichVersions(id),
+    enabled: enabled && id > 0,
+    staleTime: 1000 * 30,
+  })
+}
+
+export function useAboutRichVersion(
+  id: number,
+  versionId: number | null,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: aboutKeys.version(id, versionId),
+    queryFn: () => getAboutRichVersion(id, versionId as number),
+    enabled: enabled && id > 0 && versionId != null,
+  })
+}
+
+export function useRestoreAboutRichVersion(id: number) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (versionId: number) => restoreAboutRichVersion(id, versionId),
+    onSuccess: (data) => {
+      void queryClient.invalidateQueries({ queryKey: aboutKeys.lists() })
+      void queryClient.invalidateQueries({ queryKey: aboutKeys.versions(id) })
+      if (data.id) {
+        queryClient.setQueryData(aboutKeys.detail(data.id), data)
+      }
     },
   })
 }

@@ -12,6 +12,7 @@ import { AboutContentSectionCard } from "@/components/about/about-content-sectio
 import { AboutFounderSectionCard } from "@/components/about/about-founder-section-card"
 import { AboutPageHeroEditor } from "@/components/about/about-page-hero-editor"
 import { AboutPagePreview } from "@/components/about/about-page-preview"
+import { AboutRichPageCard } from "@/components/about/about-rich-page-card"
 import { AboutPartnersSectionCard } from "@/components/about/about-partners-section-card"
 import { AboutTeamSectionCard } from "@/components/about/about-team-section-card"
 import { AboutErrorState } from "@/components/about/about-error-state"
@@ -166,19 +167,35 @@ function AboutListClientInner() {
                 <h2 className="text-base font-semibold">{NS.page.sectionsTitle}</h2>
               </div>
               <div className="space-y-3">
-                <AboutLogoSectionCard index={0} />
+                <AboutRichPageCard aboutDto={aboutRecord} onSaved={handleSaved} />
                 <AboutContentSectionCard
                   index={1}
                   aboutDto={aboutRecord}
                   onSaved={handleSaved}
                 />
-                <AboutFounderSectionCard
-                  index={2}
-                  aboutDto={aboutRecord}
-                  onSaved={handleSaved}
-                />
-                <AboutTeamSectionCard index={3} />
-                <AboutPartnersSectionCard index={4} />
+                {/*
+                  The sections the rich page replaced. Kept — data and editors
+                  untouched — until the new page is confirmed: they are what the
+                  website shows whenever the rich page is unpublished.
+                */}
+                <details className="border-border/60 rounded-xl border border-dashed p-3">
+                  <summary className="cursor-pointer text-sm font-semibold">
+                    {NS.richPage.legacyTitle}
+                    <span className="text-muted-foreground ms-2 text-xs font-normal">
+                      {NS.richPage.legacyHint}
+                    </span>
+                  </summary>
+                  <div className="mt-3 space-y-3">
+                    <AboutLogoSectionCard index={0} />
+                    <AboutFounderSectionCard
+                      index={2}
+                      aboutDto={aboutRecord}
+                      onSaved={handleSaved}
+                    />
+                    <AboutTeamSectionCard index={3} />
+                    <AboutPartnersSectionCard index={4} />
+                  </div>
+                </details>
               </div>
             </div>
           ) : !listQuery.isLoading ? (

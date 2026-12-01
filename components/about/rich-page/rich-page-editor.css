@@ -1,0 +1,329 @@
+/* ==========================================================================
+   About page designer — editor-only chrome.
+
+   Page styles live in lib/rich-page/rich-page.css (shared with the website).
+   Everything here is either an outline, an absolutely positioned control or a
+   zero-size placeholder, so the canvas lays out exactly like the public page.
+   ========================================================================== */
+
+/* Site typefaces the canvas needs (copied from the website's public/fonts). */
+@font-face {
+  font-family: "RC Archivo";
+  src: url("/rich-page/fonts/Archivo-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "RC Archivo";
+  src: url("/rich-page/fonts/Archivo-VariableItalic.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "RC Clash Display";
+  src: url("/rich-page/fonts/ClashDisplay-Variable.woff2") format("woff2");
+  font-weight: 200 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ---- Stage + device frame ----------------------------------------------- */
+.rc-stage {
+  background:
+    radial-gradient(circle at 1px 1px, color-mix(in oklch, currentColor 10%, transparent) 1px, transparent 0)
+      0 0 / 16px 16px;
+}
+.rc-device {
+  max-width: none;
+  box-shadow:
+    0 0 0 1px color-mix(in oklch, black 12%, transparent),
+    0 12px 40px -12px color-mix(in oklch, black 30%, transparent);
+  transition: width 0.25s ease;
+}
+.rc-device .rc-viewport {
+  position: relative;
+}
+.rc-editor-frame .rc-viewport {
+  min-height: 70vh;
+}
+
+/* ---- Editing surface ---------------------------------------------------- */
+.rc-editor-frame .rc-doc {
+  min-height: 50vh;
+  caret-color: currentColor;
+}
+.rc-editor-frame .rc-doc:focus-visible {
+  outline: none;
+}
+.rc-editor-frame .rc-doc .is-empty::before {
+  content: attr(data-placeholder);
+  float: inline-start;
+  height: 0;
+  pointer-events: none;
+  color: color-mix(in oklch, currentColor 40%, transparent);
+}
+.rc-editor-frame .rc-doc .rc-card-text.is-empty::before,
+.rc-editor-frame .rc-doc .rc-card-title.is-empty::before {
+  color: color-mix(in oklch, currentColor 35%, transparent);
+}
+
+/* ProseMirror adds an invisible separator + <br> after an image that ends a paragraph so
+   the caret has a line. After an image on its own line (or out of the flow)
+   that br would add an empty line the page doesn't have. */
+.rc-editor-frame
+  .rc-doc
+  :is(.rc-img[data-layout="block"], .rc-img[data-layout="behind"], .rc-img[data-layout="front"])
+  ~ :is(br.ProseMirror-trailingBreak, img.ProseMirror-separator) {
+  display: none !important;
+}
+
+/* Images: click to select; selection drawn by the overlay. */
+.rc-editor-frame .rc-img {
+  cursor: pointer;
+}
+.rc-editor-frame .rc-img > img {
+  -webkit-user-drag: none;
+  user-select: none;
+}
+.rc-editor-frame .rc-img.ProseMirror-selectednode {
+  outline: none;
+}
+
+/* Videos: a shield makes the player selectable instead of playable. */
+.rc-editor-frame .rc-video-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  cursor: pointer;
+}
+.rc-editor-frame .rc-video.ProseMirror-selectednode,
+.rc-editor-frame .rc-cards.ProseMirror-selectednode {
+  outline: 2px solid #2563eb;
+  outline-offset: 3px;
+}
+.rc-editor-frame hr.ProseMirror-selectednode {
+  outline: 2px solid #2563eb;
+  outline-offset: 6px;
+}
+
+/* Cards: handle + link badge appear on hover / focus. */
+.rc-editor-frame .rc-card {
+  outline: 1px dashed transparent;
+  outline-offset: 2px;
+}
+.rc-editor-frame .rc-card:hover,
+.rc-editor-frame .rc-card:focus-within {
+  outline-color: color-mix(in oklch, #2563eb 55%, transparent);
+}
+.rc-card-chrome {
+  position: absolute;
+  top: 0.4rem;
+  inset-inline-end: 0.4rem;
+  z-index: 5;
+  display: flex;
+  gap: 0.25rem;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.rc-editor-frame .rc-card:hover .rc-card-chrome,
+.rc-editor-frame .rc-card:focus-within .rc-card-chrome {
+  opacity: 1;
+}
+.rc-card-handle {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.375rem;
+  background: rgb(255 255 255 / 0.92);
+  color: #1a1813;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  cursor: grab;
+  touch-action: none;
+}
+.rc-card-handle svg {
+  width: 0.9rem;
+  height: 0.9rem;
+  fill: currentColor;
+}
+.rc-card-link-badge {
+  position: absolute;
+  bottom: 0.35rem;
+  inset-inline-start: 0.35rem;
+  z-index: 5;
+  max-width: calc(100% - 0.7rem);
+  overflow: hidden;
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.25rem;
+  background: rgb(37 99 235 / 0.9);
+  color: white;
+  font: 500 10px/1.5 system-ui, sans-serif;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: ltr;
+  pointer-events: none;
+}
+.rc-card-media-empty {
+  display: grid;
+  place-items: center;
+  min-height: 6rem;
+}
+.rc-card-media-empty button {
+  padding: 0.4rem 0.75rem;
+  border: 1px dashed currentColor;
+  border-radius: 0.375rem;
+  font: 500 12px/1.4 system-ui, sans-serif;
+  opacity: 0.7;
+}
+.rc-card-media-empty button:hover {
+  opacity: 1;
+}
+.rc-card-dragging {
+  opacity: 0.5;
+}
+.rc-card.rc-drop-before {
+  box-shadow: inset 4px 0 0 #2563eb;
+}
+.rc-card.rc-drop-after {
+  box-shadow: inset -4px 0 0 #2563eb;
+}
+[dir="rtl"] .rc-card.rc-drop-before {
+  box-shadow: inset -4px 0 0 #2563eb;
+}
+[dir="rtl"] .rc-card.rc-drop-after {
+  box-shadow: inset 4px 0 0 #2563eb;
+}
+
+/* ProseMirror's own cursors for blocks. */
+.rc-editor-frame .ProseMirror-gapcursor::after {
+  border-top-color: #2563eb;
+}
+/* Scoped: other forms' editors keep their own drop cursor. */
+.rc-editor-frame .prosemirror-dropcursor-block,
+.rc-editor-frame .prosemirror-dropcursor-inline {
+  background-color: #2563eb !important;
+}
+
+/* ---- Image overlay (selection box, handles, guides, drop caret) --------- */
+.rc-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+}
+.rc-sel-box {
+  position: absolute;
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+.rc-sel-move {
+  position: absolute;
+  inset: 0;
+  cursor: move;
+  pointer-events: auto;
+  touch-action: none;
+}
+.rc-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #2563eb;
+  border-radius: 2px;
+  background: white;
+  pointer-events: auto;
+  touch-action: none;
+}
+.rc-handle-nw {
+  top: -7px;
+  left: -7px;
+  cursor: nwse-resize;
+}
+.rc-handle-ne {
+  top: -7px;
+  right: -7px;
+  cursor: nesw-resize;
+}
+.rc-handle-sw {
+  bottom: -7px;
+  left: -7px;
+  cursor: nesw-resize;
+}
+.rc-handle-se {
+  bottom: -7px;
+  right: -7px;
+  cursor: nwse-resize;
+}
+@media (pointer: coarse) {
+  .rc-handle {
+    width: 22px;
+    height: 22px;
+  }
+  .rc-handle-nw,
+  .rc-handle-ne {
+    top: -12px;
+  }
+  .rc-handle-sw,
+  .rc-handle-se {
+    bottom: -12px;
+  }
+  .rc-handle-nw,
+  .rc-handle-sw {
+    left: -12px;
+  }
+  .rc-handle-ne,
+  .rc-handle-se {
+    right: -12px;
+  }
+}
+.rc-size-label {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  translate: -50% 0;
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.25rem;
+  background: #2563eb;
+  color: white;
+  font: 600 11px/1.4 system-ui, sans-serif;
+}
+.rc-anchor-chip {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  translate: -6px -6px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: white;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+}
+.rc-anchor-chip svg {
+  width: 14px;
+  height: 14px;
+}
+.rc-guide {
+  position: absolute;
+  background: #e11d48;
+}
+.rc-guide-x {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+.rc-guide-y {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+.rc-drop-caret {
+  position: absolute;
+  border-radius: 2px;
+  background: #2563eb;
+  box-shadow: 0 0 0 2px rgb(37 99 235 / 0.25);
+}
