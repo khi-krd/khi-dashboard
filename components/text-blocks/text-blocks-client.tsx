@@ -2,10 +2,10 @@
 
 import { useCallback, useMemo, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { EyeIcon } from "@heroicons/react/24/outline"
 import { toast } from "sonner"
 
 import {
-  deleteTextBlock,
   getTextBlocks,
   saveTextBlocks,
   type TextBlockRow,
@@ -20,33 +20,39 @@ type Locale = (typeof LOCALES)[number]
 
 const QUERY_KEY = ["text-blocks"]
 
+/** Public site origin — overridden by NEXT_PUBLIC_SITE_URL when the domain lands. */
+const SITE_ORIGIN = process.env.NEXT_PUBLIC_SITE_URL ?? "http://178.105.80.251"
+
 /**
- * Website pages → the message sections that feed them. A key lands on the
- * first page whose section list contains its top-level segment; anything
- * unmatched (including admin-added custom keys) falls into "other".
+ * Website pages → the message sections that feed them, plus the route the
+ * "view on site" button opens. A key lands on the first page whose section
+ * list contains its top-level segment; anything unmatched falls into "other".
  */
 const PAGES = [
-  { id: "home", label: "سەرەکی", sections: ["Home", "Hero", "LatestUpdates"] },
-  { id: "news", label: "هەواڵ", sections: ["News"] },
-  { id: "projects", label: "پڕۆژە", sections: ["Projects", "ProjectsPage"] },
-  { id: "gallery", label: "گەلەری", sections: ["Gallery", "ImageCollection"] },
-  { id: "sound", label: "دەنگ", sections: ["Sound", "Audio"] },
-  { id: "writings", label: "نووسین", sections: ["Writings"] },
-  { id: "video", label: "ڤیدیۆ", sections: ["Video"] },
-  { id: "about", label: "دەربارە", sections: ["About"] },
-  { id: "services", label: "خزمەتگوزاری", sections: ["Services"] },
-  { id: "contact", label: "پەیوەندی", sections: ["Contact"] },
-  { id: "donate", label: "بەخشین", sections: ["Donate"] },
-  { id: "search", label: "گەڕان", sections: ["Search"] },
-  { id: "archive", label: "ئەرشیڤ", sections: ["Archive"] },
+  { id: "home", label: "سەرەکی", route: "/", sections: ["Home", "Hero", "LatestUpdates"] },
+  { id: "news", label: "هەواڵ", route: "/news", sections: ["News"] },
+  { id: "projects", label: "پڕۆژە", route: "/projects", sections: ["Projects", "ProjectsPage"] },
+  { id: "gallery", label: "گەلەری", route: "/gallery", sections: ["Gallery", "ImageCollection"] },
+  { id: "sound", label: "دەنگ", route: "/audio", sections: ["Sound", "Audio"] },
+  { id: "writings", label: "نووسین", route: "/writings", sections: ["Writings"] },
+  { id: "video", label: "ڤیدیۆ", route: "/videos", sections: ["Video"] },
+  { id: "about", label: "دەربارە", route: "/about", sections: ["About"] },
+  { id: "services", label: "خزمەتگوزاری", route: "/services", sections: ["Services"] },
+  { id: "contact", label: "پەیوەندی", route: "/contact", sections: ["Contact"] },
+  { id: "donate", label: "بەخشین", route: "/donate", sections: ["Donate"] },
+  { id: "search", label: "گەڕان", route: "/search", sections: ["Search", "Results"] },
+  { id: "archive", label: "ئەرشیڤ", route: "/archive", sections: ["Archive"] },
+  { id: "logo", label: "لۆگۆ", route: "/logo", sections: ["Brand"] },
   {
     id: "layout",
     label: "مێنیو و فوتەر",
+    route: "/",
     sections: ["Nav", "Footer", "LanguageSwitcher"],
   },
   {
     id: "other",
     label: "ئاخر",
+    route: "/",
     sections: ["Ui", "Common", "ErrorBoundary", "NotFound"],
   },
 ] as const
@@ -60,9 +66,32 @@ for (const page of PAGES) {
   }
 }
 
+/**
+ * Sections whose texts only render on a page other than their tab's route —
+ * NotFound strings live on the 404 page, which any missing URL renders.
+ */
+const SECTION_ROUTE_OVERRIDES: Record<string, string> = {
+  NotFound: "/missing-page",
+}
+
+function sectionOf(row: TextBlockRow): string {
+  return row.section ?? row.key.split(".")[0]
+}
+
 function pageOf(row: TextBlockRow): PageId {
-  const section = row.section ?? row.key.split(".")[0]
-  return SECTION_TO_PAGE.get(section) ?? "other"
+  return SECTION_TO_PAGE.get(sectionOf(row)) ?? "other"
+}
+
+function routeOf(row: TextBlockRow): string {
+  return (
+    SECTION_ROUTE_OVERRIDES[sectionOf(row)] ??
+    PAGES.find((p) => p.id === pageOf(row))?.route ??
+    "/"
+  )
+}
+
+function pageLabelOf(row: TextBlockRow): string {
+  return PAGES.find((p) => p.id === pageOf(row))?.label ?? "ئاخر"
 }
 
 type Drafts = Record<string, Record<Locale, string>>
@@ -89,7 +118,6 @@ export function TextBlocksClient() {
   const [drafts, setDrafts] = useState<Drafts | null>(null)
   const [search, setSearch] = useState("")
   const [page, setPage] = useState<PageId>("home")
-  const [newKey, setNewKey] = useState("")
   const [saving, setSaving] = useState(false)
 
   // Local edits must survive background refetches — keep a draft overlay.
@@ -147,7 +175,7 @@ export function TextBlocksClient() {
   const grouped = useMemo(() => {
     const bySection = new Map<string, TextBlockRow[]>()
     for (const r of visibleRows) {
-      const section = r.section ?? r.key.split(".")[0]
+      const section = sectionOf(r)
       const list = bySection.get(section) ?? []
       list.push(r)
       bySection.set(section, list)
@@ -184,45 +212,18 @@ export function TextBlocksClient() {
     }
   }, [dirtyKeys, effectiveDrafts, queryClient])
 
-  const handleAddKey = useCallback(async () => {
-    const key = newKey.trim()
-    if (!key) return
-    setSaving(true)
-    try {
-      await saveTextBlocks([
-        { key, locale: "ckb", value: "" },
-        { key, locale: "ku", value: "" },
-      ])
-      await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
-      setNewKey("")
-      setDrafts(null)
-      toast.success("کلیل زیادکرا")
-    } catch (err) {
-      toastApiError(err, "زیادکردن سەرکەوتوو نەبوو")
-    } finally {
-      setSaving(false)
-    }
-  }, [newKey, queryClient])
+  const handleDiscard = useCallback(() => setDrafts(null), [])
 
-  const handleDelete = useCallback(
-    async (row: TextBlockRow) => {
-      setSaving(true)
-      try {
-        for (const locale of LOCALES) {
-          const id = row.values?.[locale]?.id
-          if (id) await deleteTextBlock(id)
-        }
-        await queryClient.invalidateQueries({ queryKey: QUERY_KEY })
-        setDrafts(null)
-        toast.success("سڕایەوە")
-      } catch (err) {
-        toastApiError(err, "سڕینەوە سەرکەوتوو نەبوو")
-      } finally {
-        setSaving(false)
-      }
-    },
-    [queryClient],
-  )
+  /**
+   * Open the site page where this text renders and let the site's TextLocator
+   * outline it. Uses the SAVED value — the draft may not be live yet.
+   */
+  const handleViewOnSite = useCallback((row: TextBlockRow, locale: Locale) => {
+    const value = row.values?.[locale]?.value?.trim()
+    if (!value) return
+    const url = `${SITE_ORIGIN}/${locale}${routeOf(row)}?hl=${encodeURIComponent(value)}`
+    window.open(url, "_blank", "noopener")
+  }, [])
 
   if (isLoading) {
     return <div className="p-8 text-muted-foreground">چاوەڕێ بکە…</div>
@@ -235,10 +236,8 @@ export function TextBlocksClient() {
     )
   }
 
-  const activePage = PAGES.find((p) => p.id === page) ?? PAGES[0]
-
   return (
-    <div className="flex flex-col gap-5 p-6" dir="rtl">
+    <div className="flex flex-col gap-5 p-6 pb-24" dir="rtl">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -248,17 +247,12 @@ export function TextBlocksClient() {
             ماڵپەڕ دەردەخەن.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="گەڕان بە وشە یان ڕستە لە هەموو دەقەکان…"
-            className="w-64"
-          />
-          <Button onClick={handleSave} disabled={saving || dirtyKeys.length === 0}>
-            {saving ? "پاشەکەوت دەکرێت…" : `پاشەکەوت (${dirtyKeys.length})`}
-          </Button>
-        </div>
+        <Input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="گەڕان بە وشە یان ڕستە لە هەموو دەقەکان…"
+          className="w-64"
+        />
       </div>
 
       {/* Page tabs */}
@@ -295,24 +289,6 @@ export function TextBlocksClient() {
         })}
       </div>
 
-      {/* Add key — lands on the active page's first section by default */}
-      <div className="flex items-center gap-2">
-        <Input
-          value={newKey}
-          onChange={(e) => setNewKey(e.target.value)}
-          placeholder={`کلیلی نوێ — بۆ نموونە ${activePage.sections[0]}.fieldName`}
-          className="max-w-md font-mono"
-          dir="ltr"
-        />
-        <Button
-          variant="outline"
-          onClick={handleAddKey}
-          disabled={saving || !newKey.trim()}
-        >
-          کلیل زیاد بکە
-        </Button>
-      </div>
-
       {/* Search result count */}
       {searching && (
         <p className="text-sm text-muted-foreground">
@@ -331,13 +307,33 @@ export function TextBlocksClient() {
             {sectionRows.map((row) => (
               <div
                 key={row.key}
-                className="grid grid-cols-[minmax(160px,240px)_1fr_1fr_auto] items-start gap-3 border-b p-3 last:border-b-0"
+                className="grid grid-cols-[minmax(200px,260px)_1fr_1fr] items-start gap-3 border-b p-3 last:border-b-0"
               >
-                <div
-                  className="break-all pt-2 font-mono text-xs leading-5 text-muted-foreground"
-                  dir="ltr"
-                >
-                  {row.key}
+                <div className="flex flex-col gap-1.5 pt-1">
+                  <span
+                    className="break-all font-mono text-xs leading-5 text-muted-foreground"
+                    dir="ltr"
+                  >
+                    {row.key}
+                  </span>
+                  <span className="text-[11px] text-muted-foreground/80">
+                    لاپەڕە: {pageLabelOf(row)}
+                  </span>
+                  <div className="flex gap-1">
+                    {LOCALES.map((locale) => (
+                      <button
+                        key={locale}
+                        type="button"
+                        onClick={() => handleViewOnSite(row, locale)}
+                        disabled={!row.values?.[locale]?.value?.trim()}
+                        title={`${locale === "ckb" ? "سۆرانی" : "کورمانجی"} — بینین لە ماڵپەڕ`}
+                        className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <EyeIcon className="size-3" />
+                        {locale === "ckb" ? "سۆرانی" : "کورمانجی"}
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 {LOCALES.map((locale) => (
                   <div key={locale} className="flex flex-col gap-1">
@@ -353,15 +349,6 @@ export function TextBlocksClient() {
                     />
                   </div>
                 ))}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="mt-6 text-destructive"
-                  onClick={() => handleDelete(row)}
-                  disabled={saving}
-                >
-                  سڕینەوە
-                </Button>
               </div>
             ))}
           </div>
@@ -372,8 +359,28 @@ export function TextBlocksClient() {
         <p className="p-8 text-center text-muted-foreground">
           {searching
             ? "هیچ دەقێک بۆ ئەم گەڕانە نەدۆزرایەوە."
-            : "هیچ دەقێک لەم لاپەڕەدا نییە — کلیلێک زیاد بکە."}
+            : "هیچ دەقێک لەم لاپەڕەدا نییە."}
         </p>
+      )}
+
+      {/* Sticky save bar — visible only while there are unsaved edits */}
+      {dirtyKeys.length > 0 && (
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 backdrop-blur">
+          <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-6 py-3">
+            <span className="text-sm text-muted-foreground">
+              {dirtyKeys.length} دەق دەستکاری کراوە — پاشەکەوتەکە ڕاستەوخۆ
+              لەسەر ماڵپەڕ دەردەخێت.
+            </span>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" onClick={handleDiscard} disabled={saving}>
+                پاشگەزبوونەوە
+              </Button>
+              <Button onClick={handleSave} disabled={saving}>
+                {saving ? "پاشەکەوت دەکرێت…" : `پاشەکەوت (${dirtyKeys.length})`}
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
