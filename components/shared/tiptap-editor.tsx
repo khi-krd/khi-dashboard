@@ -171,6 +171,7 @@ export function TiptapEditor({
     extensions: createTiptapExtensions({
       editable: isEditing,
       placeholder: isEditing ? placeholder : undefined,
+      entity,
     }),
     editable: isEditing,
     content: value || "",

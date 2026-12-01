@@ -14,6 +14,7 @@ import {
   Gallery,
   Video,
 } from "@/components/shared/tiptap-media-nodes"
+import { TiptapSlashMenu } from "@/components/shared/tiptap-slash-menu"
 import {
   Column,
   Columns,
@@ -29,9 +30,11 @@ import {
 export function createTiptapExtensions({
   editable,
   placeholder,
+  entity,
 }: {
   editable: boolean
   placeholder?: string
+  entity?: string
 }) {
   return [
     StarterKit.configure({
@@ -77,6 +80,8 @@ export function createTiptapExtensions({
       placeholder: placeholder ?? "",
       emptyEditorClass: "text-muted-foreground",
     }),
+    // "/" block menu — only meaningful while editing.
+    ...(editable ? [TiptapSlashMenu.configure({ entity })] : []),
     Markdown.configure({
       markedOptions: { gfm: true },
     }),
