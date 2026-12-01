@@ -335,6 +335,84 @@ export function videoEmbedSrc(provider: VideoProvider, id: string): string {
 }
 
 // ============================================================
+// Animations (spec §12) — entrance animation per section / free item,
+// plus hover variants for images and table rows. Off by default;
+// the stylesheet and the prefers-reduced-motion rule keep content
+// visible when JS or motion is unavailable.
+// ============================================================
+
+export const ANIM_KINDS = [
+	"none",
+	"fade",
+	"up",
+	"down",
+	"start",
+	"end",
+	"zoom",
+] as const;
+export type AnimKind = (typeof ANIM_KINDS)[number];
+
+export const ANIM_DUR = { min: 0.2, max: 2, fallback: 0.6 } as const;
+export const ANIM_DELAY_MAX = 3;
+
+export const IMAGE_HOVERS = ["none", "zoom", "lift"] as const;
+export type ImageHover = (typeof IMAGE_HOVERS)[number];
+export const TABLE_HOVERS = ["none", "row"] as const;
+export type TableHover = (typeof TABLE_HOVERS)[number];
+
+export type AnimAttrs = {
+	anim: AnimKind;
+	/** Seconds. */
+	animDur: number;
+	/** Seconds. */
+	animDelay: number;
+};
+
+export const DEFAULT_ANIM: AnimAttrs = {
+	anim: "none",
+	animDur: ANIM_DUR.fallback,
+	animDelay: 0,
+};
+
+export function normalizeAnimAttrs(
+	raw: Partial<Record<string, unknown>>,
+): AnimAttrs {
+	return {
+		anim: oneOf(raw.anim, ANIM_KINDS, "none"),
+		animDur: clampNumber(
+			raw.animDur,
+			ANIM_DUR.min,
+			ANIM_DUR.max,
+			ANIM_DUR.fallback,
+			1,
+		),
+		animDelay: clampNumber(raw.animDelay, 0, ANIM_DELAY_MAX, 0, 1),
+	};
+}
+
+/** `data-anim*` attributes — emitted only while an animation is chosen. */
+export function animDataAttrs(a: AnimAttrs): Record<string, string> {
+	if (a.anim === "none") return {};
+	const out: Record<string, string> = {
+		"data-anim": a.anim,
+		"data-anim-dur": num(a.animDur),
+	};
+	if (a.animDelay > 0) out["data-anim-delay"] = num(a.animDelay);
+	return out;
+}
+
+/**
+ * `--ad` / `--add` custom properties appended to an element's style string —
+ * the only channel CSS has for the duration/delay values.
+ */
+export function animStyleVars(a: AnimAttrs): string {
+	if (a.anim === "none") return "";
+	const parts = [`--ad: ${num(a.animDur)}s;`];
+	if (a.animDelay > 0) parts.push(`--add: ${num(a.animDelay)}s;`);
+	return parts.join(" ");
+}
+
+// ============================================================
 // Section attributes → stored HTML
 // ============================================================
 
@@ -363,6 +441,10 @@ export type SectionAttrs = {
 	freeAr: number;
 	freeArT: number;
 	freeArM: number;
+	/** Entrance animation (spec §12) — "none" emits nothing. */
+	anim: AnimKind;
+	animDur: number;
+	animDelay: number;
 };
 
 export const DEFAULT_SECTION_ATTRS: SectionAttrs = {
@@ -382,6 +464,9 @@ export const DEFAULT_SECTION_ATTRS: SectionAttrs = {
 	freeAr: 0,
 	freeArT: 0,
 	freeArM: 0,
+	anim: "none",
+	animDur: ANIM_DUR.fallback,
+	animDelay: 0,
 };
 
 const COLOR_VALUE =
@@ -426,6 +511,7 @@ export function normalizeSectionAttrs(
 		freeAr: freeArValue(raw.freeAr),
 		freeArT: freeArValue(raw.freeArT),
 		freeArM: freeArValue(raw.freeArM),
+		...normalizeAnimAttrs(raw),
 	};
 }
 
@@ -455,6 +541,8 @@ export function sectionStyle(a: SectionAttrs): string {
 	if (a.freeAr > 0) parts.push(`--far: ${num(a.freeAr)};`);
 	if (a.freeArT > 0) parts.push(`--fart: ${num(a.freeArT)};`);
 	if (a.freeArM > 0) parts.push(`--farm: ${num(a.freeArM)};`);
+	const animVars = animStyleVars(a);
+	if (animVars) parts.push(animVars);
 	return parts.join(" ");
 }
 
@@ -485,6 +573,7 @@ export function sectionWrapperAttrs(a: SectionAttrs): Record<string, string> {
 	if (a.freeArM > 0) out["data-free-arm"] = num(a.freeArM);
 	if (a.anchor) out.id = a.anchor;
 	if (a.hide.length) out["data-hide"] = a.hide.join(" ");
+	Object.assign(out, animDataAttrs(a));
 	out.style = sectionStyle(a);
 	return out;
 }
@@ -527,6 +616,9 @@ export const PageSection = Node.create({
 				freeArM: element.getAttribute("data-free-arm"),
 				anchor: element.getAttribute("id"),
 				hide: element.getAttribute("data-hide"),
+				anim: element.getAttribute("data-anim"),
+				animDur: element.getAttribute("data-anim-dur"),
+				animDelay: element.getAttribute("data-anim-delay"),
 			});
 		return [
 			{ tag: "section.rc-sec", contentElement: ".rc-sec-body", getAttrs },
@@ -807,6 +899,8 @@ export type PageImageAttrs = {
 	shadow: boolean;
 	border: boolean;
 	lightbox: boolean;
+	/** Hover effect (spec §12) — "none" emits nothing. */
+	hover: ImageHover;
 };
 
 export const DEFAULT_IMAGE_ATTRS: PageImageAttrs = {
@@ -830,6 +924,7 @@ export const DEFAULT_IMAGE_ATTRS: PageImageAttrs = {
 	shadow: false,
 	border: false,
 	lightbox: false,
+	hover: "none",
 };
 
 /** Opacity actually painted — behind-text images are capped. */
@@ -897,6 +992,7 @@ export function normalizeImageAttrs(
 		shadow: raw.shadow === true || raw.shadow === "true",
 		border: raw.border === true || raw.border === "true",
 		lightbox: raw.lightbox === true || raw.lightbox === "true",
+		hover: oneOf(raw.hover, IMAGE_HOVERS, "none"),
 	};
 }
 
@@ -924,6 +1020,7 @@ export function imageWrapperAttrs(a: PageImageAttrs): Record<string, string> {
 	if (a.shadow) out["data-shadow"] = "true";
 	if (a.border) out["data-border"] = "true";
 	if (a.lightbox) out["data-lightbox"] = "true";
+	if (a.hover !== "none") out["data-hover"] = a.hover;
 	out.style = imageStyle(a);
 	return out;
 }
@@ -1050,6 +1147,7 @@ export const PageImage = Node.create({
 						shadow: el.getAttribute("data-shadow"),
 						border: el.getAttribute("data-border"),
 						lightbox: el.getAttribute("data-lightbox"),
+						hover: el.getAttribute("data-hover"),
 					});
 					return a.src ? a : false;
 				},
@@ -1665,6 +1763,10 @@ export type FreeItemAttrs = {
 	lock: boolean;
 	hidden: string; // space list of "desktop" | "tablet" | "mobile"
 	name: string;
+	/** Entrance animation (spec §12) — "none" emits nothing. */
+	anim: AnimKind;
+	animDur: number;
+	animDelay: number;
 };
 
 export const DEFAULT_FREE_ITEM: FreeItemAttrs = {
@@ -1674,6 +1776,9 @@ export const DEFAULT_FREE_ITEM: FreeItemAttrs = {
 	lock: false,
 	hidden: "",
 	name: "",
+	anim: "none",
+	animDur: ANIM_DUR.fallback,
+	animDelay: 0,
 };
 
 const FREE_HIDES = ["desktop", "tablet", "mobile"] as const;
@@ -1700,6 +1805,7 @@ export function normalizeFreeItemAttrs(
 		lock: raw.lock === true || raw.lock === "true",
 		hidden,
 		name: typeof raw.name === "string" ? raw.name.slice(0, 60) : "",
+		...normalizeAnimAttrs(raw),
 	};
 }
 
@@ -1709,10 +1815,13 @@ function freeBoxStyle(prefix: string, b: FreeBox): string {
 
 export function freeItemAttrs(a: FreeItemAttrs): Record<string, string> {
 	const d = parseFreeBox(a.d) ?? FREE_BOX_DEFAULT;
+	const na = normalizeAnimAttrs(a);
+	const animVars = animStyleVars(na);
 	const out: Record<string, string> = {
 		class: "rc-free-item",
 		"data-d": freeBoxToString(d),
-		style: freeBoxStyle("d", d),
+		style: freeBoxStyle("d", d) + (animVars ? " " + animVars : ""),
+		...animDataAttrs(na),
 	};
 	const t = parseFreeBox(a.t);
 	if (t) {
@@ -1764,6 +1873,9 @@ export const FreeItem = Node.create({
 						lock: el.getAttribute("data-lock"),
 						hidden: el.getAttribute("data-hide"),
 						name: el.getAttribute("data-name"),
+						anim: el.getAttribute("data-anim"),
+						animDur: el.getAttribute("data-anim-dur"),
+						animDelay: el.getAttribute("data-anim-delay"),
 					});
 				},
 			},
@@ -1916,6 +2028,8 @@ export type PageTableAttrs = {
 	width: TableWidth;
 	mobile: TableMobile;
 	sticky: boolean;
+	/** Row hover highlight (spec §12) — "none" emits nothing. */
+	hover: TableHover;
 };
 
 export const DEFAULT_PAGE_TABLE: PageTableAttrs = {
@@ -1926,6 +2040,7 @@ export const DEFAULT_PAGE_TABLE: PageTableAttrs = {
 	width: 100,
 	mobile: "scroll",
 	sticky: false,
+	hover: "none",
 };
 
 export function normalizeTableAttrs(
@@ -1950,6 +2065,7 @@ export function normalizeTableAttrs(
 			: 100,
 		mobile: enumOf(TABLE_MOBILES, raw.mobile, "scroll"),
 		sticky: raw.sticky === true || raw.sticky === "true" || raw.sticky === "",
+		hover: enumOf(TABLE_HOVERS, raw.hover, "none"),
 	};
 }
 
@@ -1964,6 +2080,7 @@ export function tableWrapperAttrs(a: PageTableAttrs): Record<string, string> {
 		"data-mobile": a.mobile,
 	};
 	if (a.sticky) out["data-sticky"] = "true";
+	if (a.hover !== "none") out["data-hover"] = a.hover;
 	return out;
 }
 
@@ -2030,6 +2147,11 @@ export const PageTable = Table.extend({
 				default: false,
 				parseHTML: (element: HTMLElement) =>
 					fig(element)?.getAttribute("data-sticky") === "true",
+				renderHTML: () => ({}),
+			},
+			hover: {
+				default: "none" as TableHover,
+				parseHTML: figAttr("data-hover"),
 				renderHTML: () => ({}),
 			},
 		};

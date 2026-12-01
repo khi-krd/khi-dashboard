@@ -2289,3 +2289,56 @@ a.rc-card-btn {
 .rc-toc li[data-level="3"] { padding-inline-start: 0.9rem; }
 .rc-toc li[data-level="4"] { padding-inline-start: 1.8rem; }
 .rc-toc li[data-level="5"], .rc-toc li[data-level="6"] { padding-inline-start: 2.7rem; }
+
+/* ---------- Animations (spec §12) ----------
+   Entrance animation per section / free item. The hidden pre-state and the
+   one-shot keyframe animation are armed only when the page's observer adds
+   .rc-anim-ready to .rc-viewport — with no JS, or with
+   prefers-reduced-motion, every element simply renders in place. Offsets use
+   the individual translate/scale properties so they compose with the
+   transform: rotate() free items already carry. "start"/"end" follow the
+   reading direction via :dir(). */
+
+.rc-anim-ready [data-anim] { --ax: 0px; --ay: 0px; --asc: 1; }
+.rc-anim-ready [data-anim="up"] { --ay: 1.5rem; }
+.rc-anim-ready [data-anim="down"] { --ay: -1.5rem; }
+.rc-anim-ready [data-anim="start"] { --ax: -1.5rem; }
+.rc-anim-ready [data-anim="end"] { --ax: 1.5rem; }
+.rc-anim-ready [data-anim="start"]:dir(rtl) { --ax: 1.5rem; }
+.rc-anim-ready [data-anim="end"]:dir(rtl) { --ax: -1.5rem; }
+.rc-anim-ready [data-anim="zoom"] { --asc: 0.92; }
+
+.rc-anim-ready [data-anim]:not(.rc-in) {
+  opacity: 0;
+  translate: var(--ax) var(--ay);
+  scale: var(--asc);
+}
+.rc-anim-ready [data-anim].rc-in {
+  animation: rc-anim-in var(--ad, 0.6s) cubic-bezier(0.22, 0.61, 0.36, 1)
+    var(--add, 0s) both;
+}
+@keyframes rc-anim-in {
+  from {
+    opacity: 0;
+    translate: var(--ax, 0px) var(--ay, 0px);
+    scale: var(--asc, 1);
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rc-anim-ready [data-anim] { animation: none !important; opacity: 1 !important; translate: none !important; scale: none !important; }
+}
+
+/* Hover effects (spec §12) — cards already carry data-hover on .rc-cards;
+   images and table rows get theirs here. Buttons keep their per-variant
+   hover styles. */
+.rc-img[data-hover="zoom"] img { transition: scale 300ms ease; }
+.rc-img[data-hover="zoom"]:hover img { scale: 1.04; }
+.rc-img[data-hover="lift"] { transition: translate 200ms ease, box-shadow 200ms ease; }
+.rc-img[data-hover="lift"]:hover { translate: 0 -3px; box-shadow: 0 10px 24px rgb(0 0 0 / 0.14); }
+.rc-table[data-hover="row"] tbody tr { transition: background-color 140ms ease; }
+.rc-table[data-hover="row"] tbody tr:hover { background-color: var(--rc-sunken, rgb(0 0 0 / 0.05)); }

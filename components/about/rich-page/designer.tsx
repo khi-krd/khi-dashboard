@@ -185,6 +185,7 @@ function DraftDesigner({
   const [linkOpen, setLinkOpen] = useState(false)
   const [videoOpen, setVideoOpen] = useState(false)
   const [versionsOpen, setVersionsOpen] = useState(false)
+  const [animReplay, setAnimReplay] = useState(0)
   const [uploading, setUploading] = useState(false)
   const [tick, setVersion] = useState(0)
   /** Last saved draft HTML per language — the "no unsaved changes" reference. */
@@ -756,12 +757,21 @@ function DraftDesigner({
         <p className="bg-background text-muted-foreground border-b px-4 py-2 text-xs">
           <InformationCircleIcon className="me-1 inline size-4" />
           {S.designer.previewHint} · {S.designer.heroNote}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="ms-3 h-6 px-2 text-[11px]"
+            onClick={() => setAnimReplay((k) => k + 1)}
+          >
+            {S.designer.playAnimations}
+          </Button>
         </p>
       )}
 
       <div className="rc-stage min-h-0 flex-1 overflow-auto px-4 py-6">
         {mode === "preview" ? (
-          <RichPagePreview html={editorValue(editor)} lang={lang} device={device} />
+          <RichPagePreview html={editorValue(editor)} lang={lang} device={device} replay={animReplay} />
         ) : (
           <DeviceFrame
             device={device}

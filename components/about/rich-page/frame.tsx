@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, type ReactNode, type RefObject } from "react"
+import { useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react"
 import DOMPurify from "dompurify"
 
 import { useSiteSettingsQuery } from "@/hooks/useSiteSettings"
@@ -111,17 +111,66 @@ export function DeviceFrame({
   )
 }
 
+const ANIM_QUERY = "[data-anim]:not([data-anim='none'])"
+
+/**
+ * Plays each `[data-anim]` element's entrance animation once when it scrolls
+ * into view — the same observer khi-webiste mounts on the public page
+ * (rich-animations.tsx). Arms `.rc-anim-ready` on the viewport, marks
+ * on-screen elements `.rc-in` synchronously (no flash), observes the rest.
+ * `replay` bumps re-arm every animation; reduced motion does nothing.
+ */
+function useRichPageAnimations(
+  rootRef: RefObject<HTMLDivElement | null>,
+  clean: string,
+  device: Device,
+  replay: number,
+) {
+  useEffect(() => {
+    const viewport = rootRef.current?.querySelector<HTMLElement>(".rc-viewport")
+    if (!viewport) return
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    viewport.classList.add("rc-anim-ready")
+    const els = [...viewport.querySelectorAll<HTMLElement>(ANIM_QUERY)]
+    for (const el of els) el.classList.remove("rc-in")
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue
+          entry.target.classList.add("rc-in")
+          io.unobserve(entry.target)
+        }
+      },
+      { threshold: 0.12, rootMargin: "0px 0px -6% 0px" },
+    )
+    const vh = window.innerHeight
+    for (const el of els) {
+      const rect = el.getBoundingClientRect()
+      if (rect.top < vh * 0.92 && rect.bottom > 0) el.classList.add("rc-in")
+      else io.observe(el)
+    }
+    return () => {
+      io.disconnect()
+      for (const el of els) el.classList.remove("rc-in")
+      viewport.classList.remove("rc-anim-ready")
+    }
+  }, [rootRef, clean, device, replay])
+}
+
 /** Read-only page: exactly the HTML the website serves, in the same frame. */
 export function RichPagePreview({
   html,
   lang,
   device,
   className,
+  replay = 0,
 }: {
   html: string
   lang: RichLang
   device: Device
   className?: string
+  /** Bump to replay every entrance animation (the "Play animations" button). */
+  replay?: number
 }) {
   const clean = useMemo(
     () =>
@@ -133,15 +182,19 @@ export function RichPagePreview({
           }),
     [html],
   )
+  const rootRef = useRef<HTMLDivElement>(null)
+  useRichPageAnimations(rootRef, clean, device, replay)
   return (
-    <DeviceFrame device={device} className={className}>
-      <article
-        className="rc-doc"
-        lang={lang}
-        dir={LANG_DIR[lang]}
-        // Stored HTML is allow-list sanitized by the backend; DOMPurify again here.
-        dangerouslySetInnerHTML={{ __html: clean }}
-      />
-    </DeviceFrame>
+    <div ref={rootRef} className="contents">
+      <DeviceFrame device={device} className={className}>
+        <article
+          className="rc-doc"
+          lang={lang}
+          dir={LANG_DIR[lang]}
+          // Stored HTML is allow-list sanitized by the backend; DOMPurify again here.
+          dangerouslySetInnerHTML={{ __html: clean }}
+        />
+      </DeviceFrame>
+    </div>
   )
 }

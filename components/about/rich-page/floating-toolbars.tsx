@@ -52,6 +52,7 @@ import {
   unwrapColumns,
 } from "@/components/about/rich-page/layout-blocks"
 import {
+  ANIM_KINDS,
   BUTTON_ICONS,
   BUTTON_VARIANTS,
   CARD_HOVERS,
@@ -60,6 +61,7 @@ import {
   freeBoxToString,
   GALLERY_COLS,
   ICON_SIZES,
+  IMAGE_HOVERS,
   normalizeAboutGallery,
   normalizeAboutIcon,
   normalizeAboutLogos,
@@ -76,6 +78,8 @@ import {
   STAT_COLS,
   STAT_DIGITS,
   TEXT_BOX_STYLES,
+  type AnimKind,
+  type ImageHover,
 } from "@/lib/rich-page/schema"
 import { ICON_NAMES } from "@/lib/rich-page/icons"
 import {
@@ -89,6 +93,21 @@ import {
 import { cn } from "@/lib/utils"
 
 const S = NS.richPage
+
+const ANIM_LABEL: Record<AnimKind, string> = {
+  none: S.anim.none,
+  fade: S.anim.fade,
+  up: S.anim.up,
+  down: S.anim.down,
+  start: S.anim.start,
+  end: S.anim.end,
+  zoom: S.anim.zoom,
+}
+const IMAGE_HOVER_LABEL: Record<ImageHover, string> = {
+  none: S.image.hoverNone,
+  zoom: S.image.hoverZoom,
+  lift: S.image.hoverLift,
+}
 
 const bubbleOptions = {
   strategy: "fixed",
@@ -422,6 +441,20 @@ function ImageToolbarBody({
             </select>
           </label>
         ) : null}
+        <label className="flex items-center gap-1 px-1 text-[11px]">
+          <span className="text-muted-foreground">{S.image.hover}</span>
+          <select
+            className={cn(inputClass, "pe-6")}
+            value={a.hover}
+            onChange={(e) => updateImage(editor, { hover: e.target.value })}
+          >
+            {IMAGE_HOVERS.map((h) => (
+              <option key={h} value={h}>
+                {IMAGE_HOVER_LABEL[h]}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       <div className={cn(rowClass, "gap-1.5")}>
@@ -1115,6 +1148,47 @@ function FreeItemToolbarBody({ editor }: { editor: Editor }) {
           value={a.name}
           onChange={(e) => set({ name: e.target.value })}
         />
+        <Sep />
+        {/* Entrance animation (spec §12) — plays in preview / on the site. */}
+        <select
+          className={cn(inputClass, "w-32")}
+          aria-label={S.anim.label}
+          title={S.anim.label}
+          value={a.anim}
+          onChange={(e) => set({ anim: e.target.value })}
+        >
+          {ANIM_KINDS.map((k) => (
+            <option key={k} value={k}>
+              {ANIM_LABEL[k]}
+            </option>
+          ))}
+        </select>
+        {a.anim !== "none" ? (
+          <>
+            <input
+              type="number"
+              className={cn(inputClass, "w-16")}
+              min="0.2"
+              max="2"
+              step="0.1"
+              aria-label={S.anim.dur}
+              title={S.anim.dur}
+              value={a.animDur}
+              onChange={(e) => set({ animDur: Number(e.target.value) || 0.6 })}
+            />
+            <input
+              type="number"
+              className={cn(inputClass, "w-16")}
+              min="0"
+              max="3"
+              step="0.1"
+              aria-label={S.anim.delay}
+              title={S.anim.delay}
+              value={a.animDelay}
+              onChange={(e) => set({ animDelay: Number(e.target.value) || 0 })}
+            />
+          </>
+        ) : null}
         <Sep />
         <Btn label={S.free.remove} onClick={remove}>
           <TrashIcon className="size-4" />

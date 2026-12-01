@@ -55,12 +55,14 @@ import {
   SECTION_PADS,
   SECTION_WIDTHS,
   sectionWrapperAttrs,
+  ANIM_KINDS,
   Columns,
   DEFAULT_FREE_ITEM,
   freeBoxToString,
   FreeItem,
   Spacer,
   VideoEmbed,
+  type AnimKind,
   type SectionAttrs,
   type SectionBg,
   type SectionHide,
@@ -1257,6 +1259,7 @@ class PageButtonView implements NodeView {
 // ============================================================
 
 const SEC_S = NS.richPage.section
+const ANIM_S = NS.richPage.anim
 
 const WIDTH_LABEL: Record<SectionWidth, string> = {
   reading: SEC_S.widthReading,
@@ -1284,6 +1287,15 @@ const HIDE_LABEL: Record<SectionHide, string> = {
   desktop: NS.richPage.designer.desktop,
   tablet: NS.richPage.designer.tablet,
   mobile: NS.richPage.designer.mobile,
+}
+const ANIM_LABEL: Record<AnimKind, string> = {
+  none: S.anim.none,
+  fade: S.anim.fade,
+  up: S.anim.up,
+  down: S.anim.down,
+  start: S.anim.start,
+  end: S.anim.end,
+  zoom: S.anim.zoom,
 }
 
 /** Doc children are sections only — collect them with their positions. */
@@ -1496,6 +1508,32 @@ class SectionView implements NodeView {
     return wrap
   }
 
+  /** Fractional seconds field (animation duration / delay). */
+  private secondsField(
+    label: string,
+    get: () => number,
+    set: (v: number) => void,
+    min: number,
+    max: number,
+  ): HTMLElement {
+    const wrap = document.createElement("label")
+    wrap.className = "rc-sec-field"
+    const span = document.createElement("span")
+    span.textContent = label
+    const input = document.createElement("input")
+    input.type = "number"
+    input.min = String(min)
+    input.max = String(max)
+    input.step = "0.1"
+    input.value = String(get())
+    input.addEventListener("change", () => {
+      const v = Number(input.value)
+      set(Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : get())
+    })
+    wrap.append(span, input)
+    return wrap
+  }
+
   private buildSettings() {
     const S = this.settings
     S.replaceChildren()
@@ -1582,6 +1620,19 @@ class SectionView implements NodeView {
       hideRow.append(lab)
     }
     grid.append(hideRow)
+
+    // Entrance animation (spec §12) — off by default; the preview plays it.
+    grid.append(
+      this.select(ANIM_S.label, ANIM_KINDS, ANIM_LABEL, () => a().anim, (v) =>
+        patch({ anim: v }),
+      ),
+    )
+    if (a().anim !== "none") {
+      grid.append(
+        this.secondsField(ANIM_S.dur, () => a().animDur, (v) => patch({ animDur: v }), 0.2, 2),
+        this.secondsField(ANIM_S.delay, () => a().animDelay, (v) => patch({ animDelay: v }), 0, 3),
+      )
+    }
 
     S.append(grid)
   }

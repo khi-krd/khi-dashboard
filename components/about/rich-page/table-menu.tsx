@@ -19,10 +19,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
+  TABLE_HOVERS,
   TABLE_MOBILES,
   TABLE_STYLES,
   TABLE_VALIGNS,
   TABLE_WIDTHS,
+  type TableHover,
   type TableMobile,
   type TableStyle,
   type TableVAlign,
@@ -43,6 +45,10 @@ const STYLE_LABELS: Record<TableStyle, string> = {
 const MOBILE_LABELS: Record<TableMobile, string> = {
   scroll: S.mobileScroll,
   stack: S.mobileStack,
+}
+const HOVER_LABELS: Record<TableHover, string> = {
+  none: S.hoverNone,
+  row: S.hoverRow,
 }
 const VALIGN_LABELS: Record<TableVAlign, string> = {
   top: S.valignTop,
@@ -242,6 +248,19 @@ export function RichTableMenu({ editor }: { editor: Editor }) {
                   {TABLE_MOBILES.map((m) => (
                     <DropdownMenuRadioItem key={m} value={m}>
                       {MOBILE_LABELS[m]}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="text-xs">{S.hover}</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={(attrs.hover as TableHover) ?? "none"}
+                  onValueChange={(v) => setTable("hover", v)}
+                >
+                  {TABLE_HOVERS.map((h) => (
+                    <DropdownMenuRadioItem key={h} value={h}>
+                      {HOVER_LABELS[h]}
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>
