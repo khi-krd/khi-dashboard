@@ -5,7 +5,6 @@ import type { Editor } from "@tiptap/react"
 import { PlusIcon, TrashIcon, VariableIcon } from "@heroicons/react/24/outline"
 
 import { NS } from "@/components/about/about-strings"
-import { Btn } from "@/components/about/rich-page/floating-toolbars"
 import { Field, fieldInput } from "@/components/about/rich-page/text-ui"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { MAX_SNIPPETS, SNIPPET_ID, SNIPPET_MAX, type Snippet } from "@/lib/rich-page/formats"

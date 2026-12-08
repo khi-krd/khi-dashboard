@@ -131,6 +131,8 @@ export const RANGES = {
 	columnWidth: { min: 10, max: 90 },
 	/** Spacer height in rem. */
 	spacer: { min: 0.5, max: 20 },
+	/** A card picture's share of a box with its own height, in percent (0 = automatic). */
+	pic: { min: 10, max: 90 },
 } as const;
 
 export const CARD_IMAGE_POSITIONS = ["top", "side"] as const;
@@ -1262,11 +1264,16 @@ declare module "@tiptap/core" {
 			updatePageImage: (attrs: Partial<PageImageAttrs>) => ReturnType;
 		};
 		videoEmbed: {
-			insertVideoEmbed: (attrs: {
-				provider: VideoProvider;
-				id: string;
-				title?: string;
-			}) => ReturnType;
+			insertVideoEmbed: (
+				attrs: Partial<VideoEmbedAttrs> & {
+					provider: VideoProvider;
+					id: string;
+				},
+			) => ReturnType;
+			/** A player for an uploaded or direct video file (mp4, webm…). */
+			insertVideoFile: (
+				attrs: Partial<VideoEmbedAttrs> & { file: string },
+			) => ReturnType;
 		};
 		cardGroup: {
 			insertCardGroup: () => ReturnType;
@@ -1426,6 +1433,10 @@ export type VideoEmbedAttrs = {
 	file: string | null;
 	poster: string | null;
 	autoplay: boolean;
+	/** Player width in percent of the content width (RANGES.width). 100 = the whole line. */
+	width: number;
+	/** Where a narrower player sits on its line — physical, like a picture's. */
+	align: ImageAlign;
 };
 
 export const DEFAULT_VIDEO_EMBED: VideoEmbedAttrs = {
@@ -1435,6 +1446,8 @@ export const DEFAULT_VIDEO_EMBED: VideoEmbedAttrs = {
 	file: null,
 	poster: null,
 	autoplay: false,
+	width: 100,
+	align: "center",
 };
 
 export function normalizeVideoEmbed(
@@ -1447,7 +1460,38 @@ export function normalizeVideoEmbed(
 		file: isSafeImageSrc(raw.file) ? String(raw.file).trim() : null,
 		poster: isSafeImageSrc(raw.poster) ? String(raw.poster).trim() : null,
 		autoplay: aboutBool(raw.autoplay),
+		width: clampNumber(raw.width, RANGES.width.min, RANGES.width.max, 100),
+		align: oneOf(raw.align, IMAGE_ALIGNS, "center"),
 	};
+}
+
+/**
+ * `<div class="rc-video">` size attributes. A full-width player (the default, and every video
+ * stored before players could be resized) writes nothing, so old pages stay byte-identical.
+ * Both sanitizers rebuild the style from the data attributes and discard whatever arrived.
+ */
+export function videoSizeAttrs(a: VideoEmbedAttrs): Record<string, string> {
+	const out: Record<string, string> = {};
+	if (a.width < 100) {
+		out["data-width"] = num(a.width);
+		if (a.align !== "center") out["data-align"] = a.align;
+		out.style = `--w: ${num(a.width)}%;`;
+	}
+	return out;
+}
+
+/** The address a player came from — what "show as a link" writes back into the text. */
+export function videoPageUrl(a: VideoEmbedAttrs): string | null {
+	if (a.file) return a.file;
+	if (!isValidVideoId(a.provider, a.id)) return null;
+	return a.provider === "vimeo"
+		? `https://vimeo.com/${a.id}`
+		: `https://www.youtube.com/watch?v=${a.id}`;
+}
+
+/** Direct video files the player can show without a provider (mp4, webm, ogv, m4v). */
+export function isVideoFileUrl(value: unknown): value is string {
+	return isSafeBgVideo(value);
 }
 
 /** Embed URL with the autoplay flags the provider understands. */
@@ -1505,6 +1549,8 @@ export const VideoEmbed = Node.create({
 							el.getAttribute("data-title") ??
 							""
 						).slice(0, 300),
+						width: el.getAttribute("data-width") ?? 100,
+						align: el.getAttribute("data-align"),
 					});
 				},
 			},
@@ -1545,6 +1591,7 @@ export const VideoEmbed = Node.create({
 					"data-file": a.file,
 					...(a.poster ? { "data-poster": a.poster } : {}),
 					...(a.autoplay ? { "data-autoplay": "true" } : {}),
+					...videoSizeAttrs(a),
 				},
 				kid,
 			];
@@ -1561,6 +1608,7 @@ export const VideoEmbed = Node.create({
 				"data-id": id,
 				...(a.poster ? { "data-poster": a.poster } : {}),
 				...(a.autoplay ? { "data-autoplay": "true" } : {}),
+				...videoSizeAttrs(a),
 			},
 			[
 				"iframe",
@@ -1585,7 +1633,25 @@ export const VideoEmbed = Node.create({
 				(attrs) =>
 				({ commands }) =>
 					isValidVideoId(attrs.provider, attrs.id)
-						? commands.insertContent({ type: this.name, attrs })
+						? commands.insertContent({
+								type: this.name,
+								attrs: normalizeVideoEmbed({
+									...DEFAULT_VIDEO_EMBED,
+									...attrs,
+								}),
+							})
+						: false,
+			insertVideoFile:
+				(attrs) =>
+				({ commands }) =>
+					isSafeImageSrc(attrs.file)
+						? commands.insertContent({
+								type: this.name,
+								attrs: normalizeVideoEmbed({
+									...DEFAULT_VIDEO_EMBED,
+									...attrs,
+								}),
+							})
 						: false,
 		};
 	},
@@ -1602,6 +1668,12 @@ export type CardGroupAttrs = {
 	ratio: CardRatio;
 	layout: CardLayout;
 	hover: CardHover;
+	/**
+	 * In a floating box with its own height: the picture's share of the box in percent (10–90),
+	 * or 0 = automatic (the picture ratio, at most about two thirds of the box). Nothing in a row
+	 * that flows with the text — there the picture ratio alone sets the picture.
+	 */
+	pic: number;
 };
 
 export const DEFAULT_CARD_GROUP: CardGroupAttrs = {
@@ -1611,7 +1683,20 @@ export const DEFAULT_CARD_GROUP: CardGroupAttrs = {
 	ratio: "4:3",
 	layout: "grid",
 	hover: "none",
+	pic: 0,
 };
+
+/** 0 = automatic; otherwise a whole percent inside RANGES.pic. */
+export function picShare(raw: unknown): number {
+	const n =
+		typeof raw === "number"
+			? raw
+			: typeof raw === "string"
+				? Number.parseFloat(raw)
+				: Number.NaN;
+	if (!Number.isFinite(n) || n <= 0) return 0;
+	return Math.round(Math.min(RANGES.pic.max, Math.max(RANGES.pic.min, n)));
+}
 
 export type CardAttrs = {
 	src: string | null;
@@ -1659,6 +1744,7 @@ export function normalizeCardGroupAttrs(
 		ratio: oneOf(raw.ratio, CARD_RATIOS, "4:3"),
 		layout: oneOf(raw.layout, CARD_LAYOUTS, "grid"),
 		hover: oneOf(raw.hover, CARD_HOVERS, "none"),
+		pic: picShare(raw.pic),
 	};
 }
 
@@ -1694,6 +1780,10 @@ export function cardGroupWrapperAttrs(
 	};
 	if (a.layout !== "grid") out["data-layout"] = a.layout;
 	if (a.hover !== "none") out["data-hover"] = a.hover;
+	if (a.pic > 0) {
+		out["data-pic"] = num(a.pic);
+		out.style = `--pic: ${num(a.pic)}%;`;
+	}
 	return out;
 }
 
@@ -1771,6 +1861,7 @@ export const CardGroup = Node.create({
 						ratio: el.getAttribute("data-ratio"),
 						layout: el.getAttribute("data-layout"),
 						hover: el.getAttribute("data-hover"),
+						pic: el.getAttribute("data-pic"),
 					});
 				},
 			},

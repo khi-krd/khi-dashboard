@@ -205,7 +205,7 @@ export function ColorField({
   return (
     <div className="flex flex-col gap-1.5">
       <span className="text-muted-foreground text-[11px] font-medium">{label}</span>
-      <div className="rc-viewport flex flex-wrap items-center gap-1 !bg-transparent" role="group" aria-label={label}>
+      <div className="rc-swatches rc-viewport flex flex-wrap items-center gap-1" role="group" aria-label={label}>
         {allowNone ? (
           <button
             type="button"

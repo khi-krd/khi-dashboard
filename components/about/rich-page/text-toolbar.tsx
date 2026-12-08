@@ -19,7 +19,7 @@ import {
 import { toast } from "sonner"
 
 import { NS } from "@/components/about/about-strings"
-import { appendToBody, Btn, inCanvas, useEditorTick } from "@/components/about/rich-page/floating-toolbars"
+import { appendToDesigner, Btn, inCanvas, useEditorTick } from "@/components/about/rich-page/floating-toolbars"
 import { armFormatPainter, formatPainterArmed } from "@/components/about/rich-page/text-extensions"
 import { ColorField, Field, fieldInput, keepFocus, MiniDoc, NumberField, SavedColorsContext, Seg, Toggle } from "@/components/about/rich-page/text-ui"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -1157,9 +1157,11 @@ export function SelectionBar({
     <BubbleMenu
       editor={editor}
       pluginKey={selectionMenuKey}
-      appendTo={appendToBody}
+      appendTo={appendToDesigner}
       options={inCanvas("top")}
-      className="z-[70]"
+      // Inside the designer's layer: over the page and its handles, under the side panels, dialogs
+      // and every menu — a bar that floats at the selection must never cover what was opened on top.
+      className="z-[45]"
       shouldShow={({ editor: ed, state }) => {
         const sel = state.selection
         if (!ed.isEditable || !(sel instanceof TextSelection || sel instanceof AllSelection) || sel.empty) return false
@@ -1200,9 +1202,9 @@ function SelectionBarBody({ editor, lang, onOpenLink }: { editor: Editor; lang: 
         <PopoverTrigger aria-label={T.inline.textColor} title={T.inline.textColor} onMouseDown={keepFocus} className={cn(triggerClass, "w-7")}>
           <span className="size-4 rounded-full border" style={{ background: color ? `var(--rc-c-${color}, ${color})` : "conic-gradient(#b91c1c, #a16207, #15803d, #1d4ed8, #b91c1c)" }} />
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-auto gap-1.5 p-2" dir={UI_DIR}>
-          {/* Fixed column widths: under `w-auto` a 1fr grid collapses and the swatches pile up. */}
-          <div className="rc-viewport grid grid-cols-[repeat(7,1.5rem)] gap-1.5 !bg-transparent" role="group" aria-label={T.inline.textColor}>
+        <PopoverContent align="start" className="w-[15.5rem] gap-1.5 p-2" dir={UI_DIR}>
+          {/* Fixed column widths and a fixed popover width: the swatches never pile up or spill out. */}
+          <div className="rc-swatches rc-viewport grid grid-cols-[repeat(7,1.5rem)] justify-between gap-1.5" role="group" aria-label={T.inline.textColor}>
             <button type="button" title={T.inline.noColor} aria-label={T.inline.noColor} onMouseDown={keepFocus} onClick={() => setTextColor(ctx, null)} className="relative size-6 rounded-full border">
               <span aria-hidden className="absolute inset-x-1 top-1/2 h-px -rotate-45 bg-current" />
             </button>

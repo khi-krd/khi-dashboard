@@ -22,7 +22,6 @@ import { useUpdateAbout } from "@/hooks/useAbout"
 import { permissiveResolver } from "@/lib/permissive-resolver"
 import { aboutPatchToPayload } from "@/lib/about-page-data"
 import { aboutSiteBaseUrl } from "@/lib/about-url-helpers"
-import { formatCkbDigits } from "@/lib/intl-ckb"
 import { toastApiError, toastError } from "@/lib/toast"
 import { cn } from "@/lib/utils"
 import {

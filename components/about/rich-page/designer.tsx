@@ -31,7 +31,8 @@ import {
   selectedImage,
   type RichPageEditorHooks,
 } from "@/components/about/rich-page/editor-extensions"
-import { ToolsDock, useToolsOpen } from "@/components/about/rich-page/tools-dock"
+import { useToolsOpen } from "@/components/about/rich-page/tools-dock"
+import { prepareImage } from "@/components/about/rich-page/upload-prep"
 import {
   DeviceFrame,
   LANG_DIR,
@@ -78,7 +79,6 @@ import { downloadText, ImportDialog, PageIoMenu, stamp } from "@/components/abou
 import { PageSettingsPanel } from "@/components/about/rich-page/page-settings-panel"
 import { SavedColorsContext } from "@/components/about/rich-page/text-ui"
 import { buildExport, type PageExport } from "@/lib/rich-page-export"
-import { runChecks, SEVERITY } from "@/lib/rich-page-checker"
 import { ctxOf, SelectionBar } from "@/components/about/rich-page/text-toolbar"
 import { FindReplaceBar, WritingStatus } from "@/components/about/rich-page/writing-tools"
 import { CropDialog } from "@/components/about/rich-page/crop-dialog"
@@ -181,17 +181,6 @@ function lockedBy(err: unknown): string | null {
 /** What gets saved: the schema's HTML, or "" for an empty document. */
 const editorValue = (editor: Editor | null) =>
   !editor || editor.isEmpty ? "" : editor.getHTML()
-
-async function imageSize(file: File): Promise<{ width?: number; height?: number }> {
-  try {
-    const bitmap = await createImageBitmap(file)
-    const size = { width: bitmap.width, height: bitmap.height }
-    bitmap.close()
-    return size
-  } catch {
-    return {}
-  }
-}
 
 /** Every image (page images and card images) still missing its alt text. */
 function findMissingAlt(editor: Editor): number[] {
@@ -324,8 +313,10 @@ function DraftDesigner({
   const uploadImage = useCallback(async (file: File) => {
     setUploading(true)
     try {
-      const [res, size] = await Promise.all([uploadMedia(file, "about"), imageSize(file)])
-      return { src: res.fileUrl, ...size }
+      // Big photos are shrunk first (upload-prep.ts): far fewer bytes, the same picture on the page.
+      const prepared = await prepareImage(file)
+      const res = await uploadMedia(prepared.file, "about")
+      return { src: res.fileUrl, width: prepared.width, height: prepared.height }
     } catch (err) {
       toastApiError(err, S.image.uploadFailed)
       throw err
@@ -611,6 +602,12 @@ function DraftDesigner({
       return
     }
     const target = filePick
+    if (target.kind === "insert") {
+      // Same path as a drop: the picture is on the page at once and uploads behind it.
+      ed.view.focus()
+      dropFiles(ed.view, [file], null)
+      return
+    }
     let res: Awaited<ReturnType<typeof uploadImage>>
     try {
       res = await uploadImage(file)
@@ -943,6 +940,7 @@ function DraftDesigner({
       role="dialog"
       aria-modal="true"
       aria-label={S.designer.title}
+      data-rc-designer
     >
       <header className={cn("bg-background flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-2.5", focusMode && "hidden")}>
         <h1 className="text-base font-semibold">{S.designer.title}</h1>
@@ -1278,19 +1276,15 @@ function DraftDesigner({
             onPlaceTextBox={() => setPlacing((p) => !p)}
             placingTextBox={placing}
             toolsOpen={toolsOpen}
-            onToggleTools={() => setToolsOpen(!toolsOpen)}
-          />
-          <ToolsDock
-            editor={editor}
-            open={toolsOpen && !lock.readOnly}
-            onClose={() => setToolsOpen(false)}
-            hooks={{
+            onToolsOpenChange={setToolsOpen}
+            toolsHooks={{
               onReplaceImage: () => pickFile("replace"),
               onCrop: (src) => setCropSrc(src),
               onHotspots: (pos) => setHotspotPos(pos),
               onPickCardImage: (pos) => hooks.pickCardImage(pos),
               onPickMedia: hooks.pickMedia,
               onUploadFile: uploadAnyFile,
+              onEditVideo: () => setVideoOpen(true),
             }}
           />
           <Breadcrumb editor={editor} />

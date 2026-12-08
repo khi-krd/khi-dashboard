@@ -6,13 +6,13 @@ import { normalizeServiceDto } from "@/lib/services-media-normalize"
 import { normalizeSoundDto } from "@/lib/sounds-normalize"
 import { normalizeVideoDto } from "@/lib/videos-normalize"
 import { normalizeWritingDto } from "@/lib/writings-normalize"
-import type { CollectionDto, CollectionPage } from "@/types/image-collections"
+import type { CollectionPage } from "@/types/image-collections"
 import type { NewsDto, PageResponse } from "@/types/news"
 import type { ProjectDto, PageResponse as ProjectPageResponse } from "@/types/projects"
 import type { ServiceDto, PageResponse as ServicePageResponse } from "@/types/services"
-import type { SoundDto, SoundPage } from "@/types/sounds"
-import type { VideoDto, VideoPage } from "@/types/videos"
-import type { WritingDto, WritingPage } from "@/types/writings"
+import type { SoundPage } from "@/types/sounds"
+import type { VideoPage } from "@/types/videos"
+import type { WritingPage } from "@/types/writings"
 
 function normalizeFeaturedArray<T>(
   raw: unknown,

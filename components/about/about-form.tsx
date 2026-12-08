@@ -264,7 +264,6 @@ export function AboutForm({
   const titleCkb = watch("titleCkb")
   const titleKmr = watch("titleKmr")
   const subtitleCkb = watch("subtitleCkb")
-  const subtitleKmr = watch("subtitleKmr")
   const seoDescriptionCkb = watch("seoDescriptionCkb")
   const founderImageUrl = watch("founderImageUrl") ?? ""
   const heroVideoUrl = watch("heroVideoUrl") ?? ""

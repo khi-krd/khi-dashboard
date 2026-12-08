@@ -24,6 +24,8 @@ import {
   PhotoIcon,
   LinkIcon,
   PencilSquareIcon,
+  ArrowTopRightOnSquareIcon,
+  XMarkIcon,
   PlusIcon,
   Squares2X2Icon,
   TrashIcon,
@@ -34,7 +36,9 @@ import {
   confirmDelete,
   moveCard,
   selectedImage,
+  selectedVideo,
 } from "@/components/about/rich-page/editor-extensions"
+import { showPlayerAsLink } from "@/components/about/rich-page/video-links"
 import {
   CARD_IMAGE_POSITIONS,
   CARD_RATIOS,
@@ -46,7 +50,9 @@ import {
   normalizeCardAttrs,
   normalizeCardGroupAttrs,
   normalizeImageAttrs,
+  normalizeVideoEmbed,
   RANGES,
+  videoPageUrl,
   WRAP_LAYOUTS,
   type ImageLayout,
   hotspotsOf,
@@ -114,7 +120,7 @@ import {
   resetFreeItemDevice,
   type FreeDevice,
 } from "@/components/about/rich-page/free-items"
-import { floatCard, floatImage, unfloat } from "@/components/about/rich-page/float"
+import { floatBlock, floatCard, floatImage, unfloat } from "@/components/about/rich-page/float"
 import { cn } from "@/lib/utils"
 import { UI_DIR } from "@/components/about/rich-page/ui-lang"
 
@@ -159,6 +165,13 @@ export function inCanvas(placement: "top" | "top-start") {
 }
 export const appendToBody = () =>
   (typeof document !== "undefined" ? document.body : null) as HTMLElement
+/**
+ * The designer's own root: a floating bar that lives here sits in the designer's stacking layer,
+ * under its side panels and dialogs (which come later in the DOM and higher in z), and under every
+ * menu that opens from the body.
+ */
+export const appendToDesigner = () =>
+  (typeof document !== "undefined" ? (document.querySelector<HTMLElement>("[data-rc-designer]") ?? document.body) : null) as HTMLElement
 
 /** The tools of a block live in the docked tools row under the main toolbar (never over the page). */
 const barClass = "text-foreground relative flex max-w-full flex-col gap-1.5 py-1"
@@ -768,11 +781,35 @@ export function CardToolbarBody({ editor, onPickImage }: { editor: Editor; onPic
           </Group>
           <Group caption={S.cards.ratio}>
             {CARD_RATIOS.map((r) => (
-              <Btn key={r} wide label={r === "original" ? S.cards.original : r} pressed={g.ratio === r} onClick={() => setGroup({ ratio: r })}>
+              // A ratio chosen again = automatic picture height (a dragged height would override it).
+              <Btn key={r} wide label={r === "original" ? S.cards.original : r} pressed={g.ratio === r} onClick={() => setGroup({ ratio: r, pic: 0 })}>
                 {r === "original" ? S.cards.original : r}
               </Btn>
             ))}
           </Group>
+          {/* In a box with its own height the picture's share of the box can be set by hand (or dragged on the card). */}
+          {freeItemContext(editor.state) ? (
+            <Group caption={S.cards.picHeight}>
+              <Btn wide label={S.cards.picAuto} pressed={g.pic === 0} onClick={() => setGroup({ pic: 0 })}>
+                {S.cards.picAuto}
+              </Btn>
+              <input
+                type="range"
+                dir="ltr"
+                className="mx-1 w-24 accent-[#2563eb]"
+                min={RANGES.pic.min}
+                max={RANGES.pic.max}
+                step={1}
+                value={g.pic || 60}
+                title={S.cards.picHint}
+                aria-label={S.cards.picHeight}
+                onChange={(e) => setGroup({ pic: Number(e.target.value) })}
+              />
+              <span className="text-muted-foreground w-9 text-[11px] tabular-nums" dir="ltr">
+                {g.pic ? `${g.pic}%` : "—"}
+              </span>
+            </Group>
+          ) : null}
           <Group caption={S.cards.layout}>
             {CARD_LAYOUTS.map((l) => (
               <Btn key={l} wide label={S.cards[l]} pressed={g.layout === l} onClick={() => setGroup({ layout: l })}>
@@ -2123,5 +2160,142 @@ function AboutPick({ label, onClick }: { label: string; onClick: () => void }) {
     <Btn label={label} onClick={onClick}>
       <PhotoIcon className="size-4" />
     </Btn>
+  )
+}
+
+// ============================================================
+// Video tools — size, side, source, link form, autoplay, poster
+// ============================================================
+
+const V = NS.richPage.video
+const VIDEO_ALIGN_LABEL: Record<(typeof IMAGE_ALIGNS)[number], string> = {
+  left: V.alignLeft,
+  center: V.alignCenter,
+  right: V.alignRight,
+}
+
+export function VideoToolbarBody({
+  editor,
+  onChange,
+  onPickMedia,
+}: {
+  editor: Editor
+  /** Open the video dialog on this player (change its address). */
+  onChange: () => void
+  onPickMedia?: (cb: (url: string) => void) => void
+}) {
+  useEditorTick(editor)
+  const sel = selectedVideo(editor.state)
+  if (!sel) return null
+  const a = normalizeVideoEmbed(sel.node.attrs)
+  const url = videoPageUrl(a)
+  const inItem = !!freeItemContext(editor.state)
+  const update = (attrs: Record<string, unknown>) => {
+    const tr = editor.state.tr.setNodeMarkup(sel.pos, undefined, { ...sel.node.attrs, ...attrs })
+    editor.view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, sel.pos)))
+  }
+  const kind = a.file ? V.kindFile : a.provider === "vimeo" ? V.kindVimeo : V.kindYoutube
+
+  return (
+    <div className={barClass} dir={UI_DIR} data-rc-toolbar="video">
+      <div className={rowClass} role="toolbar" aria-label={V.size}>
+        <span className="text-muted-foreground px-1 text-[11px]">{V.size}</span>
+        {[25, 50, 75, 100].map((w) => (
+          <Btn key={w} wide label={`${w}%`} pressed={a.width === w} onClick={() => update({ width: w })}>
+            {w}%
+          </Btn>
+        ))}
+        <input
+          type="range"
+          min={RANGES.width.min}
+          max={100}
+          step={1}
+          value={Math.round(a.width)}
+          onChange={(e) => update({ width: Number(e.target.value) })}
+          className="w-24 accent-current"
+          aria-label={V.size}
+          title={V.sizeHint}
+        />
+        <span className="w-9 text-[11px] tabular-nums" dir="ltr">
+          {Math.round(a.width)}%
+        </span>
+        {a.width < 100 ? (
+          <>
+            <Sep />
+            <span className="text-muted-foreground px-1 text-[11px]">{V.align}</span>
+            {IMAGE_ALIGNS.map((al) => (
+              <Btn key={al} wide label={VIDEO_ALIGN_LABEL[al]} pressed={a.align === al} onClick={() => update({ align: al })}>
+                {VIDEO_ALIGN_LABEL[al]}
+              </Btn>
+            ))}
+          </>
+        ) : null}
+        <Sep />
+        <span className="text-muted-foreground px-1 text-[11px]">{kind}</span>
+        <Btn wide label={V.change} onClick={onChange}>
+          <PencilSquareIcon className="size-4" />
+          <span className="ms-1">{V.change}</span>
+        </Btn>
+        {url ? (
+          <Btn label={V.open} onClick={() => window.open(url, "_blank", "noopener")}>
+            <ArrowTopRightOnSquareIcon className="size-4" />
+          </Btn>
+        ) : null}
+        {url ? (
+          <Btn wide label={V.showLink} onClick={() => showPlayerAsLink(editor.view, sel.pos)}>
+            <LinkIcon className="size-4" />
+            <span className="ms-1">{V.showLink}</span>
+          </Btn>
+        ) : null}
+        {!inItem ? (
+          <Btn label={S.float.float} onClick={() => floatBlock(editor.view, sel.pos)}>
+            <ArrowsPointingOutIcon className="size-4" />
+          </Btn>
+        ) : null}
+        <Btn
+          label={V.remove}
+          onClick={() => confirmDelete(editor.view, S.deletes.video, () => editor.chain().focus().deleteSelection().run())}
+        >
+          <TrashIcon className="size-4" />
+        </Btn>
+      </div>
+      <div className={rowClass}>
+        <label className="flex items-center gap-1.5 px-1 text-[11px]">
+          <input type="checkbox" checked={a.autoplay} onChange={(e) => update({ autoplay: e.target.checked })} />
+          {V.autoplay}
+        </label>
+        <label className="flex items-center gap-1 px-1 text-[11px]">
+          <span className="text-muted-foreground">{V.titleLabel}</span>
+          <input
+            key={`${sel.pos}:${a.title}`}
+            defaultValue={a.title}
+            maxLength={300}
+            className={cn(inputClass, "w-56")}
+            onBlur={(e) => {
+              if (e.target.value !== a.title) update({ title: e.target.value })
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault()
+                ;(e.target as HTMLInputElement).blur()
+              }
+            }}
+          />
+        </label>
+        {a.file && onPickMedia ? (
+          <>
+            <Btn wide label={V.posterPick} pressed={!!a.poster} onClick={() => onPickMedia((u) => update({ poster: u }))}>
+              <PhotoIcon className="size-4" />
+              <span className="ms-1">{V.poster}</span>
+            </Btn>
+            {a.poster ? (
+              <Btn label={V.posterClear} onClick={() => update({ poster: null })}>
+                <XMarkIcon className="size-4" />
+              </Btn>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+    </div>
   )
 }

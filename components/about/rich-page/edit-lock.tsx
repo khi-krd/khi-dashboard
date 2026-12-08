@@ -69,8 +69,11 @@ export function useEditLock(aboutId: number, enabled = true): EditLock {
     phase: enabled ? "checking" : "mine",
     holder: null,
   })
+  // Read by the heartbeat interval, which outlives a render.
   const phaseRef = useRef(state.phase)
-  phaseRef.current = state.phase
+  useEffect(() => {
+    phaseRef.current = state.phase
+  }, [state.phase])
 
   const apply = useCallback((lock: { mine: boolean; holder: string | null }, from: LockPhase) => {
     if (lock.mine) setState({ phase: "mine", holder: lock.holder })

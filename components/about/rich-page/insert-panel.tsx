@@ -195,8 +195,8 @@ function buildCatalog(): Group[] {
       id: "media",
       title: T.groups.media,
       items: [
-        { id: "image", label: NS.richPage.toolbar.image, keywords: "image picture photo upload", icon: PhotoIcon, run: (_e, h) => h.onInsertImage() },
-        { id: "video", label: NS.richPage.toolbar.videoShort, keywords: "video youtube vimeo film", icon: FilmIcon, run: (_e, h) => h.onOpenVideo() },
+        { id: "image", label: NS.richPage.toolbar.image, keywords: "image picture photo upload drop", icon: PhotoIcon, run: (_e, h) => h.onInsertImage() },
+        { id: "video", label: NS.richPage.toolbar.videoShort, keywords: "video youtube vimeo film mp4 file upload player link", icon: FilmIcon, run: (_e, h) => h.onOpenVideo() },
         { id: "beforeafter", label: kinds.beforeAfter, keywords: "before after compare slider restoration", icon: ArrowsRightLeftIcon, run: about("beforeAfter") },
         { id: "audio", label: kinds.audio, keywords: "audio sound mp3 message voice player", icon: MusicalNoteIcon, run: about("audio") },
         { id: "pdf", label: kinds.pdf, keywords: "pdf document file download profile", icon: DocumentArrowDownIcon, run: about("pdf") },

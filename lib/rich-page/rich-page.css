@@ -1352,24 +1352,50 @@
 		0 0 0.6em var(--rc-bg);
 }
 
-/* ---- Video embed (YouTube / Vimeo) -------------------------------------- */
+/* ---- Video embed (YouTube / Vimeo / uploaded file) ----------------------- */
 .rc-video {
 	position: relative;
 	clear: both;
 	aspect-ratio: 16 / 9;
-	inline-size: 100%;
+	/* --w (from data-width) narrows the player; the default is the whole line. */
+	inline-size: var(--w, 100%);
+	max-inline-size: 100%;
 	background-color: var(--rc-sunken);
 	overflow: hidden;
 }
-.rc-video iframe {
+.rc-video iframe,
+.rc-video .rc-video-player {
 	position: absolute;
 	inset: 0;
 	inline-size: 100%;
 	block-size: 100%;
 	border: 0;
 }
+.rc-video .rc-video-player {
+	display: block;
+	object-fit: contain;
+	background: #000;
+}
+/* A narrower player sits where data-align says — the side is PHYSICAL, like a picture's. */
+.rc-video[data-width] {
+	margin-inline: auto;
+}
+.rc-video[data-align="left"] {
+	margin-left: 0;
+	margin-right: auto;
+}
+.rc-video[data-align="right"] {
+	margin-left: auto;
+	margin-right: 0;
+}
 .rc-doc > .rc-video {
 	margin-block: 1.6em;
+}
+/* Phones: a narrowed player would be tiny — it takes the whole line again. */
+@container rc (max-width: 39.999rem) {
+	.rc-video[data-width] {
+		inline-size: 100%;
+	}
 }
 
 /* ---- Columns: 2–4 side by side, widths from --cols (one fr per column,
@@ -2083,9 +2109,15 @@ a.rc-card-btn {
 .rc-sec .rc-free-item[style*="--mh:"] > .rc-free-item-body {
   display: grid;
 }
-/* A card in a box with its own height IS that box: the picture takes whatever is left above the text
-   (cropped to fit), so the box can be made shorter or taller freely — like a picture frame, not a
-   photo that dictates its height. (The designer wraps an item's content in .rc-free-item-body.) */
+/* A card in a box with its own height IS that box — a picture frame, not a photo that dictates its
+   height. The picture grows into the room above the text, up to the height the row's picture ratio
+   gives it (its width-limit carries over through aspect-ratio) and never past 60 % of the box, so
+   cards of one height carry pictures of one height and their titles line up; the text
+   keeps its own height under it. The picture asks for no height of its own (flex-basis 0), so a box
+   never grows for it: a box too short for both crops the picture first. Ratio "original" = the
+   picture takes every spare pixel above the text. A picture height chosen by hand (data-pic — dragged
+   on the card or set in the Cards tools) is that share of the box.
+   (The designer wraps an item's content in .rc-free-item-body.) */
 .rc-sec .rc-free-item:is([style*="--dh:"], [style*="--th:"], [style*="--mh:"]) .rc-cards:not([data-image="side"]) > .rc-card {
   block-size: 100%;
 }
@@ -2093,6 +2125,17 @@ a.rc-card-btn {
   position: relative;
   flex: 1 1 0;
   min-block-size: 0;
+  max-inline-size: 100%;
+  max-block-size: 60%;
+  aspect-ratio: var(--rc-ratio, auto);
+}
+.rc-sec .rc-free-item:is([style*="--dh:"], [style*="--th:"], [style*="--mh:"]) .rc-cards[data-ratio="original"]:not([data-image="side"]) .rc-card-media {
+  max-block-size: none;
+  aspect-ratio: auto;
+}
+.rc-sec .rc-free-item:is([style*="--dh:"], [style*="--th:"], [style*="--mh:"]) .rc-cards[data-pic]:not([data-image="side"]) .rc-card-media {
+  flex: 0 1 var(--pic);
+  max-block-size: none;
   aspect-ratio: auto;
 }
 .rc-sec .rc-free-item:is([style*="--dh:"], [style*="--th:"], [style*="--mh:"]) .rc-cards:not([data-image="side"]) .rc-card-media img {
@@ -2102,7 +2145,8 @@ a.rc-card-btn {
   block-size: 100%;
   object-fit: cover;
 }
-/* The text keeps its own height at the bottom of the box: every spare pixel goes to the picture. */
+/* The text keeps its own height right under the picture (room the picture may not take stays
+   empty at the bottom of the card). */
 .rc-sec .rc-free-item:is([style*="--dh:"], [style*="--th:"], [style*="--mh:"]) .rc-cards:not([data-image="side"]) .rc-card-body {
   flex: 0 0 auto;
 }
@@ -2146,6 +2190,8 @@ a.rc-card-btn {
   .rc-sec .rc-free-item:not([data-m]) .rc-cards:not([data-image="side"]) .rc-card-media {
     position: static;
     flex: none;
+    max-inline-size: none;
+    max-block-size: none;
     aspect-ratio: var(--rc-ratio, auto);
   }
   .rc-sec .rc-free-item:not([data-m]) .rc-cards:not([data-image="side"]) .rc-card-media img {

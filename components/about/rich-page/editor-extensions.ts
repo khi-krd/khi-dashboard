@@ -27,6 +27,8 @@ import {
 } from "@/components/about/rich-page/free-items"
 import { beginFloatDrag, floatCard, insertFloatingTextBoxAt } from "@/components/about/rich-page/float"
 import { dropFiles, isMediaFile } from "@/components/about/rich-page/file-drop"
+import { UploadPlaceholders } from "@/components/about/rich-page/upload-placeholders"
+import { VideoLinkPaste } from "@/components/about/rich-page/video-links"
 import { ColumnsView, SectionInserts, SpacerView } from "@/components/about/rich-page/layout-blocks"
 import { cleanPastedHtml } from "@/components/about/rich-page/paste"
 import { textToolExtensions } from "@/components/about/rich-page/text-extensions"
@@ -72,6 +74,7 @@ import {
   FreeItem,
   Spacer,
   VideoEmbed,
+  normalizeVideoEmbed,
   type AnimKind,
   type SectionAttrs,
   type SectionBg,
@@ -242,6 +245,8 @@ export function createRichPageEditorExtensions(hooks: RichPageEditorHooks): AnyE
     SelectWithinKeys,
     FreeFit,
     SectionInserts,
+    UploadPlaceholders,
+    VideoLinkPaste,
     Placeholder.configure({
       includeChildren: true,
       showOnlyCurrent: false,
@@ -428,10 +433,16 @@ const ConfirmBlockDelete = Extension.create({
 // Card node view — same <article class="rc-card"> + editor controls
 // ============================================================
 
+/** The last press on a picture/text divider: two quick presses in one place = back to automatic. */
+let lastSplitPress = { t: 0, x: 0, y: 0 }
+
 class CardView implements NodeView {
   dom: HTMLElement
   contentDOM: HTMLElement
   private media: HTMLElement
+  /** The line between picture and text in a sized box: drag it to set the picture's height. */
+  private split: HTMLElement
+  private splitTag: HTMLElement
   private chrome: HTMLElement
   private linkBadge: HTMLElement
   private badge: HTMLElement
@@ -467,6 +478,27 @@ class CardView implements NodeView {
     this.btnEl.className = "rc-card-btn-wrap"
     this.btnEl.contentEditable = "false"
     this.btnEl.setAttribute("aria-hidden", "true")
+
+    this.split = document.createElement("div")
+    this.split.className = "rc-card-split"
+    this.split.contentEditable = "false"
+    this.split.title = S.cards.splitHint
+    this.split.setAttribute("role", "separator")
+    this.split.setAttribute("aria-label", S.cards.picHeight)
+    this.splitTag = document.createElement("span")
+    this.splitTag.className = "rc-card-split-tag"
+    this.splitTag.dir = "ltr"
+    const grip = document.createElement("span")
+    grip.className = "rc-card-split-grip"
+    grip.setAttribute("aria-hidden", "true")
+    this.split.append(grip, this.splitTag)
+    this.split.addEventListener("pointerdown", (e) => this.startSplit(e))
+    this.split.addEventListener("click", (e) => e.stopPropagation())
+    this.split.addEventListener("dblclick", (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      this.setPic(0)
+    })
 
     const handle = document.createElement("button")
     handle.type = "button"
@@ -507,7 +539,7 @@ class CardView implements NodeView {
       const img = document.createElement("img")
       for (const [k, v] of Object.entries(cardImageAttrs(a))) img.setAttribute(k, v)
       img.draggable = false
-      this.media.appendChild(img)
+      this.media.append(img, this.split)
       this.media.onclick = () => this.selectCard()
     } else {
       // Editor-only empty state — absent from the preview and the website.
@@ -554,6 +586,82 @@ class CardView implements NodeView {
       this.btnEl.replaceChildren()
       this.btnEl.hidden = true
     }
+  }
+
+  /** The row this card belongs to: its position and node. */
+  private group(): { pos: number; node: PMNode } | null {
+    const pos = this.getPos()
+    if (pos == null) return null
+    const $pos = this.view.state.doc.resolve(pos)
+    const groupPos = $pos.before($pos.depth)
+    const node = this.view.state.doc.nodeAt(groupPos)
+    return node && node.type.name === "cardGroup" ? { pos: groupPos, node } : null
+  }
+
+  /** The row's picture height: a share of the box (RANGES.pic), 0 = automatic. One undo step. */
+  private setPic(pic: number) {
+    const g = this.group()
+    if (!g || (Number(g.node.attrs.pic) || 0) === pic) return
+    this.view.dispatch(this.view.state.tr.setNodeMarkup(g.pos, undefined, { ...g.node.attrs, pic }))
+  }
+
+  /**
+   * Drag the line between picture and text (a card in a box with its own height): the picture's
+   * share of the box follows the pointer, previewed on the row every move and written once on
+   * release. Double-click puts it back to automatic.
+   */
+  private startSplit(e: PointerEvent) {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const row = this.dom.parentElement
+    if (!row || !row.classList.contains("rc-cards")) return
+    // A double press (the card may have been re-rendered between the two, so the browser's own
+    // dblclick is not relied on): automatic again, no drag.
+    const now = performance.now()
+    const twice = now - lastSplitPress.t < 450 && Math.hypot(e.clientX - lastSplitPress.x, e.clientY - lastSplitPress.y) < 8
+    lastSplitPress = { t: twice ? 0 : now, x: e.clientX, y: e.clientY }
+    if (twice) {
+      this.setPic(0)
+      return
+    }
+    const share = (clientY: number) => {
+      const r = this.dom.getBoundingClientRect()
+      if (r.height <= 0) return 0
+      return Math.round(Math.min(RANGES.pic.max, Math.max(RANGES.pic.min, ((clientY - r.top) / r.height) * 100)))
+    }
+    // Previewed on this card alone (the row's own attributes belong to the document: writing them
+    // here would be read back by the editor as a change). The row follows on release.
+    const show = (p: number) => {
+      this.dom.style.setProperty("--pic", `${p}%`)
+      this.splitTag.textContent = `${p}%`
+    }
+    let last = share(e.clientY)
+    let moved = false
+    this.dom.classList.add("rc-card-splitting")
+    // The fit and the bars step aside, as for a moving item.
+    document.documentElement.classList.add("rc-item-dragging")
+    show(last)
+    const move = (ev: PointerEvent) => {
+      if (Math.abs(ev.clientY - e.clientY) >= 2) moved = true
+      const p = share(ev.clientY)
+      if (p !== last) {
+        last = p
+        show(p)
+      }
+    }
+    const up = () => {
+      window.removeEventListener("pointermove", move)
+      window.removeEventListener("pointercancel", up)
+      this.dom.classList.remove("rc-card-splitting")
+      this.dom.style.removeProperty("--pic")
+      document.documentElement.classList.remove("rc-item-dragging")
+      // A press that did not move writes nothing.
+      if (moved) this.setPic(last)
+    }
+    window.addEventListener("pointermove", move)
+    window.addEventListener("pointerup", up, { once: true })
+    window.addEventListener("pointercancel", up, { once: true })
   }
 
   private selectCard() {
@@ -669,11 +777,19 @@ export function moveCard(view: EditorView, groupPos: number, from: number, to: n
 }
 
 // ============================================================
-// Video node view — the player plus a shield so a click selects it
+// Video node view — the player, a shield so a click selects it, and resize handles
 // ============================================================
+
+/** Widths the handles snap to (Alt = free). */
+const VIDEO_SNAP = [25, 33.3, 50, 66.7, 75, 100]
 
 class VideoView implements NodeView {
   dom: HTMLElement
+  private player: HTMLElement | null = null
+  private playerKey = ""
+  private readonly shield: HTMLElement
+  private readonly chrome: HTMLElement
+  private readonly sizeTag: HTMLElement
 
   constructor(
     private node: PMNode,
@@ -681,7 +797,36 @@ class VideoView implements NodeView {
     private getPos: () => number | undefined,
   ) {
     this.dom = document.createElement("div")
+    this.shield = document.createElement("div")
+    this.shield.className = "rc-video-shield"
+    this.shield.addEventListener("mousedown", (e) => {
+      e.preventDefault()
+      this.select()
+    })
+    // Editor-only chrome: four corner handles + the live size while dragging (never serialized —
+    // the stored HTML comes from the schema's renderHTML, not from this DOM).
+    this.chrome = document.createElement("div")
+    this.chrome.className = "rc-video-chrome"
+    this.chrome.contentEditable = "false"
+    for (const corner of ["nw", "ne", "sw", "se"]) {
+      const h = document.createElement("span")
+      h.className = `rc-vid-handle rc-vid-handle-${corner}`
+      h.dataset.corner = corner
+      h.title = NS.richPage.video.sizeHint
+      h.addEventListener("pointerdown", (e) => this.startResize(e))
+      this.chrome.append(h)
+    }
+    this.sizeTag = document.createElement("span")
+    this.sizeTag.className = "rc-vid-size"
+    this.chrome.append(this.sizeTag)
     this.render()
+  }
+
+  private select() {
+    const pos = this.getPos()
+    if (pos == null) return
+    this.view.dispatch(this.view.state.tr.setSelection(NodeSelection.create(this.view.state.doc, pos)))
+    this.view.focus()
   }
 
   private render() {
@@ -690,30 +835,83 @@ class VideoView implements NodeView {
       {} as never,
       { node: this.node, HTMLAttributes: {} },
     ) as [string, Record<string, string>, [string, Record<string, string>]]
-    const [, wrapperAttrs, [, iframeAttrs]] = spec
+    const [, wrapperAttrs, [kidTag, kidAttrs]] = spec
+    const selected = this.dom.classList.contains("ProseMirror-selectednode")
     for (const a of Array.from(this.dom.attributes)) this.dom.removeAttribute(a.name)
     for (const [k, v] of Object.entries(wrapperAttrs)) this.dom.setAttribute(k, v)
-    const iframe = document.createElement("iframe")
-    for (const [k, v] of Object.entries(iframeAttrs)) iframe.setAttribute(k, v)
-    const shield = document.createElement("div")
-    shield.className = "rc-video-shield"
-    shield.addEventListener("mousedown", (e) => {
-      e.preventDefault()
+    if (selected) this.dom.classList.add("ProseMirror-selectednode")
+    // The player is rebuilt only when what it shows changes: re-creating an iframe reloads the
+    // video, and a width change must not do that.
+    const key = kidTag + JSON.stringify(kidAttrs)
+    if (key !== this.playerKey) {
+      const next = document.createElement(kidTag)
+      for (const [k, v] of Object.entries(kidAttrs)) next.setAttribute(k, v)
+      if (this.player) this.player.replaceWith(next)
+      else this.dom.append(next)
+      this.player = next
+      this.playerKey = key
+    }
+    if (!this.shield.isConnected) this.dom.append(this.shield, this.chrome)
+  }
+
+  /** Drag a corner: the width (% of the line) follows the pointer, snapping to the usual sizes; one change on release. */
+  private startResize(e: PointerEvent) {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const corner = (e.currentTarget as HTMLElement).dataset.corner ?? "se"
+    const east = corner.includes("e")
+    const a = normalizeVideoEmbed(this.node.attrs)
+    const startW = this.dom.getBoundingClientRect().width
+    // The line's width, in the same (zoomed) pixels as the pointer: the player's own width is a.width % of it.
+    const base = startW / (Math.max(RANGES.width.min, a.width) / 100) || 1
+    const x0 = e.clientX
+    let width = a.width
+    let moved = false
+    let done = false
+    if (!(this.view.state.selection instanceof NodeSelection) || this.view.state.selection.from !== this.getPos()) this.select()
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - x0
+      if (!moved && Math.abs(dx) < 2) return
+      moved = true
+      const px = Math.max(40, Math.min(base, startW + (east ? dx : -dx)))
+      let pct = (px / base) * 100
+      if (!ev.altKey) {
+        const near = VIDEO_SNAP.find((q) => Math.abs(q - pct) < 1.5)
+        if (near) pct = near
+      }
+      width = Math.round(Math.max(RANGES.width.min, Math.min(100, pct)) * 10) / 10
+      this.dom.style.setProperty("--w", `${width}%`)
+      // data-width turns on the centring margins the stored attribute will bring.
+      if (width < 100) this.dom.setAttribute("data-width", String(width))
+      else this.dom.removeAttribute("data-width")
+      this.dom.classList.add("rc-video-resizing")
+      this.sizeTag.textContent = `${Math.round(width)}%`
+    }
+    const up = () => {
+      if (done) return
+      done = true
+      window.removeEventListener("pointermove", move)
+      window.removeEventListener("pointerup", up)
+      window.removeEventListener("pointercancel", up)
+      this.dom.classList.remove("rc-video-resizing")
       const pos = this.getPos()
-      if (pos == null) return
-      this.view.dispatch(
-        this.view.state.tr.setSelection(NodeSelection.create(this.view.state.doc, pos)),
-      )
-      this.view.focus()
-    })
-    this.dom.replaceChildren(iframe, shield)
+      if (moved && pos != null && width !== a.width) {
+        const tr = this.view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, width })
+        this.view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, pos)))
+      } else {
+        this.render()
+      }
+    }
+    window.addEventListener("pointermove", move)
+    window.addEventListener("pointerup", up)
+    window.addEventListener("pointercancel", up)
   }
 
   update(node: PMNode) {
     if (node.type !== this.node.type) return false
-    const changed = node.attrs.id !== this.node.attrs.id || node.attrs.provider !== this.node.attrs.provider || node.attrs.title !== this.node.attrs.title
     this.node = node
-    if (changed) this.render()
+    this.render()
     return true
   }
 
@@ -732,6 +930,16 @@ class VideoView implements NodeView {
   ignoreMutation() {
     return true
   }
+}
+
+export type SelectedVideo = { pos: number; node: PMNode }
+
+/** The video player selected whole (its tools, the keyboard). */
+export function selectedVideo(state: EditorState): SelectedVideo | null {
+  const sel = state.selection
+  return sel instanceof NodeSelection && sel.node.type.name === "videoEmbed"
+    ? { pos: sel.from, node: sel.node }
+    : null
 }
 
 // ============================================================

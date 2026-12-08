@@ -258,7 +258,9 @@ export async function applyAudioFileMeta(file: File): Promise<AudioFileMetaPatch
   const resolvedDuration =
     durationSeconds > 0 ? durationSeconds : (id3.durationSeconds ?? 0)
   const bitRate = estimateBitRateKbps(sizeBytes, resolvedDuration)
-  const { durationSeconds: _id3Dur, ...id3Rest } = id3
+  // The tag's own duration was folded into resolvedDuration above.
+  const id3Rest = { ...id3 }
+  delete (id3Rest as { durationSeconds?: number }).durationSeconds
 
   return {
     durationSeconds: resolvedDuration,

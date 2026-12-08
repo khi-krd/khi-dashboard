@@ -166,6 +166,87 @@
   direction: ltr;
   pointer-events: none;
 }
+/* The line between picture and text of a card in a sized box: drag = picture height, double-click =
+   automatic. Lives at the bottom of the picture; shown for cards in a box with its own height. */
+.rc-card-split {
+  display: none;
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 4;
+  height: 14px;
+  cursor: row-resize;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.rc-editor-frame .rc-free-item:is([style*="--dh:"], [style*="--th:"], [style*="--mh:"]) .rc-cards:not([data-image="side"]) .rc-card-split {
+  display: block;
+}
+.rc-editor-frame .rc-card:hover .rc-card-split,
+.rc-editor-frame .rc-card:focus-within .rc-card-split,
+.rc-editor-frame .rc-free-active .rc-card-split,
+.rc-editor-frame .ProseMirror-selectednode .rc-card-split,
+.rc-card.rc-card-splitting .rc-card-split {
+  opacity: 1;
+}
+.rc-card-split::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 2px;
+  background: #2563eb;
+  opacity: 0.75;
+}
+.rc-card-split-grip {
+  position: absolute;
+  left: 50%;
+  bottom: 3px;
+  width: 2.5rem;
+  height: 8px;
+  margin-left: -1.25rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.95);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+}
+.rc-card-split-grip::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 3px;
+  width: 1rem;
+  height: 2px;
+  margin-left: -0.5rem;
+  border-radius: 1px;
+  background: #2563eb;
+}
+.rc-card-split-tag {
+  position: absolute;
+  inset-inline-end: 0.35rem;
+  bottom: 0.4rem;
+  display: none;
+  padding: 0.05rem 0.4rem;
+  border-radius: 0.25rem;
+  background: rgb(37 99 235 / 0.9);
+  color: white;
+  font: 500 10px/1.5 system-ui, sans-serif;
+}
+.rc-card.rc-card-splitting {
+  user-select: none;
+}
+/* While the divider is dragged, this card previews the share (the row is written on release). */
+.rc-editor-frame .rc-free-item .rc-cards:not([data-image="side"]) > .rc-card.rc-card-splitting .rc-card-media {
+  flex: 0 1 var(--pic) !important;
+  max-block-size: none !important;
+  aspect-ratio: auto !important;
+}
+.rc-editor-frame .rc-free-item .rc-cards:not([data-image="side"]) > .rc-card.rc-card-splitting .rc-card-body {
+  flex: 0 0 auto !important;
+}
+.rc-card.rc-card-splitting .rc-card-split-tag {
+  display: block;
+}
 .rc-card-media-empty {
   display: grid;
   place-items: center;
@@ -1462,3 +1543,180 @@ section.rc-sec[data-rc-diff="changed"] { background-color: transparent !importan
 /* While a dialog of the designer is open, the editor's own floating toolbars must not float over it. */
 .rc-dialog-open [data-rc-toolbar] { display: none !important; }
 /* …and while an item is being carried or resized, they step out of its way. */
+
+/* ---- Videos: corner handles on the selected player (the shield keeps a click from playing it) ---- */
+.rc-editor-frame .rc-video.ProseMirror-selectednode {
+  overflow: visible; /* the handles sit on the corners, just outside the frame */
+}
+.rc-editor-frame .rc-video-chrome {
+  display: none;
+}
+.rc-editor-frame .rc-video.ProseMirror-selectednode > .rc-video-chrome {
+  display: block;
+}
+.rc-editor-frame .rc-vid-handle {
+  position: absolute;
+  z-index: 3;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #2563eb;
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  touch-action: none;
+}
+.rc-vid-handle-nw { top: -7px; left: -7px; cursor: nwse-resize; }
+.rc-vid-handle-ne { top: -7px; right: -7px; cursor: nesw-resize; }
+.rc-vid-handle-sw { bottom: -7px; left: -7px; cursor: nesw-resize; }
+.rc-vid-handle-se { bottom: -7px; right: -7px; cursor: nwse-resize; }
+@media (pointer: coarse) {
+  .rc-editor-frame .rc-vid-handle { width: 22px; height: 22px; }
+  .rc-vid-handle-nw, .rc-vid-handle-ne { top: -12px; }
+  .rc-vid-handle-sw, .rc-vid-handle-se { bottom: -12px; }
+  .rc-vid-handle-nw, .rc-vid-handle-sw { left: -12px; }
+  .rc-vid-handle-ne, .rc-vid-handle-se { right: -12px; }
+}
+.rc-editor-frame .rc-vid-size {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  z-index: 3;
+  display: none;
+  translate: -50% 0;
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.25rem;
+  background: #2563eb;
+  color: #fff;
+  font: 600 11px/1.4 system-ui, sans-serif;
+  pointer-events: none;
+}
+.rc-editor-frame .rc-video.rc-video-resizing .rc-vid-size {
+  display: block;
+}
+.rc-editor-frame .rc-video.rc-video-resizing .rc-video-shield {
+  cursor: ew-resize;
+}
+
+/* ---- Upload placeholders: the dropped file, on the page at once, with its progress ---- */
+/* A floating placeholder is positioned by the same box variables its item will carry. (ProseMirror
+   gives widgets `position: relative` through an inline style, hence the specificity and !important.) */
+.rc-editor-frame .rc-sec .rc-free-item.rc-upload-free {
+  position: absolute !important;
+  inset-inline-start: var(--dx, 0%);
+  top: var(--dy, 0%);
+  width: var(--dw, 50%);
+  z-index: var(--dz, 1);
+  margin: 0;
+}
+.rc-editor-frame .rc-upload {
+  position: relative;
+  overflow: hidden;
+  border-radius: 0.25rem;
+  background: color-mix(in oklch, currentColor 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, #2563eb 35%, transparent);
+  user-select: none;
+}
+.rc-editor-frame .rc-upload-flow {
+  inline-size: var(--w, 60%);
+  max-inline-size: 100%;
+  margin: 0.25em auto;
+}
+.rc-editor-frame .rc-upload > img,
+.rc-editor-frame .rc-upload > video {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  max-block-size: 70vh;
+  object-fit: contain;
+  opacity: 0.85;
+}
+.rc-editor-frame .rc-upload[data-rc-upload="video"] > video {
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+.rc-editor-frame .rc-upload-bar {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 4px;
+  background: rgb(0 0 0 / 0.18);
+}
+.rc-editor-frame .rc-upload-bar > i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: #2563eb;
+  transition: width 0.15s linear;
+}
+.rc-editor-frame .rc-upload-tag {
+  position: absolute;
+  top: 0.4rem;
+  inset-inline-end: 0.4rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font: 600 11px/1.4 system-ui, sans-serif;
+  direction: ltr;
+}
+.rc-editor-frame .rc-upload-failed {
+  box-shadow: inset 0 0 0 2px #dc2626;
+}
+.rc-editor-frame .rc-upload-failed .rc-upload-tag {
+  background: #dc2626;
+}
+
+/* ---- Ribbon: tabs with grouped tools, captions under each group ---- */
+.rc-ribbon-tab {
+  position: relative;
+  height: 1.75rem;
+  padding-inline: 0.65rem;
+  border-radius: 0.375rem 0.375rem 0 0;
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.rc-ribbon-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0.4rem;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+}
+.rc-ribbon-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  padding-inline: 0.35rem;
+}
+.rc-ribbon-group + .rc-ribbon-group {
+  border-inline-start: 1px solid color-mix(in oklch, var(--border) 80%, transparent);
+}
+.rc-ribbon-group > .rc-ribbon-items {
+  display: flex;
+  min-height: 1.75rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.125rem;
+}
+.rc-ribbon-group > .rc-ribbon-cap {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+/* ---- Colour swatches in menus ----
+   They borrow the page's palette variables (--rc-c-*) through the .rc-viewport class. The page's
+   inline-size containment must not come with it: a contained box has no width of its own, so a
+   popover sized to its content shrank to nothing and the swatches spilled over the page. */
+.rc-swatches.rc-viewport {
+  container-type: normal;
+  container-name: none;
+  background: transparent;
+  color: inherit;
+  min-height: 0;
+}

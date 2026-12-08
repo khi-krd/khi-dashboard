@@ -7,6 +7,7 @@ import type { Node as PMNode } from "@tiptap/pm/model"
 import { toast } from "sonner"
 
 import { NS } from "@/components/about/about-strings"
+import { copiedStyle, copyStyle } from "@/components/about/rich-page/style-clipboard"
 import { noteOf, setNote } from "@/components/about/rich-page/block-note"
 import { confirmDelete } from "@/components/about/rich-page/delete"
 import { floatableAt, floatBlock, unfloat } from "@/components/about/rich-page/float"
@@ -76,7 +77,7 @@ const STYLE_SKIP: Record<string, string[]> = {
   pageImage: ["src", "alt", "caption", "decorative", "naturalWidth", "naturalHeight", "x", "y"],
   freeItem: ["d", "t", "m", "name"],
 }
-let styleClipboard: { type: string; attrs: Record<string, unknown> } | null = null
+
 
 type Item = { id: string; label: string; run: () => void; danger?: boolean; group: number }
 
@@ -263,15 +264,16 @@ export function EditorContextMenu({ editor, disabled }: { editor: Editor; disabl
       group: 3,
       run: done(() => {
         const skip = STYLE_SKIP[type] ?? []
-        styleClipboard = {
+        copyStyle({
           type,
           attrs: Object.fromEntries(Object.entries(node.attrs).filter(([k]) => !skip.includes(k))),
-        }
+        })
         toast(S.styleCopied)
       }),
     })
-    if (styleClipboard && styleClipboard.type === type) {
-      const saved = styleClipboard
+    const copiedBlock = copiedStyle()
+    if (copiedBlock && copiedBlock.type === type) {
+      const saved = copiedBlock
       items.push({
         id: "pastestyle",
         label: S.pasteStyle,
@@ -289,15 +291,16 @@ export function EditorContextMenu({ editor, disabled }: { editor: Editor; disabl
         group: 3,
         run: done(() => {
           const skip = STYLE_SKIP.pageSection
-          styleClipboard = {
+          copyStyle({
             type: "pageSection",
             attrs: Object.fromEntries(Object.entries(section.node.attrs).filter(([k]) => !skip.includes(k))),
-          }
+          })
           toast(S.styleCopied)
         }),
       })
-      if (styleClipboard && styleClipboard.type === "pageSection") {
-        const saved = styleClipboard
+      const copiedSection = copiedStyle()
+      if (copiedSection && copiedSection.type === "pageSection") {
+        const saved = copiedSection
         items.push({
           id: "pastesection",
           label: S.pasteSection,

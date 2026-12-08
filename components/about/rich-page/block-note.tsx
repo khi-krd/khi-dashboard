@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import type { Editor } from "@tiptap/react"
 import type { Node as PMNode } from "@tiptap/pm/model"
 import { ChatBubbleBottomCenterTextIcon } from "@heroicons/react/24/outline"
@@ -61,12 +61,14 @@ export function NoteButton({ editor }: { editor: Editor }) {
   const target = noteTarget(editor)
   const current = noteOf(target)
   const [text, setText] = useState("")
-  useEffect(() => {
-    if (open) setText(noteOf(noteTarget(editor)))
-  }, [open, editor])
+  // Opening reads the note of the block under the caret at that moment.
+  const openChange = (next: boolean) => {
+    if (next) setText(noteOf(noteTarget(editor)))
+    setOpen(next)
+  }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={openChange}>
       <PopoverTrigger
         render={
           <button

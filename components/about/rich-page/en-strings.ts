@@ -1053,7 +1053,7 @@ export const EN_STRINGS: Record<string, string> = {
   "richPage.toolbar.alignJustify": "Justify",
   "richPage.toolbar.divider": "Divider",
   "richPage.toolbar.image": "Image",
-  "richPage.toolbar.video": "Video (YouTube / Vimeo)",
+  "richPage.toolbar.video": "Video (YouTube / Vimeo / video file)",
   "richPage.toolbar.videoShort": "Video",
   "richPage.toolbar.cards": "Cards",
   "richPage.toolbar.clear": "Clear formatting",
@@ -1148,6 +1148,10 @@ export const EN_STRINGS: Record<string, string> = {
   "richPage.cards.plain": "Plain",
   "richPage.cards.ratio": "Image ratio",
   "richPage.cards.original": "Original",
+  "richPage.cards.picHeight": "Picture height",
+  "richPage.cards.picAuto": "Automatic",
+  "richPage.cards.picHint": "In a box with its own height: the picture takes this share of the box. Automatic = the image ratio.",
+  "richPage.cards.splitHint": "Drag: picture height · double-click: automatic",
   "richPage.cards.add": "New card",
   "richPage.cards.duplicate": "Duplicate the card",
   "richPage.cards.remove": "Delete the card",
@@ -1313,3 +1317,78 @@ EN_STRINGS["richPage.hotspots.cancel"] = "Cancel"
 EN_STRINGS["richPage.hotspots.clearAll"] = "Delete all points"
 EN_STRINGS["richPage.hotspots.marker"] = "Hotspot (you can drag it)"
 EN_STRINGS["richPage.checker.issues.floatOutside"] = "A floating item sticks out past its section or the page edge — move it in or make the section taller"
+EN_STRINGS["richPage.tools.video"] = "Video tools"
+EN_STRINGS["richPage.tools.table"] = "Table tools"
+EN_STRINGS["richPage.ribbon.label"] = "Designer tools"
+EN_STRINGS["richPage.ribbon.home"] = "Home"
+EN_STRINGS["richPage.ribbon.insert"] = "Insert"
+EN_STRINGS["richPage.ribbon.design"] = "Design"
+EN_STRINGS["richPage.ribbon.review"] = "Review"
+EN_STRINGS["richPage.ribbon.collapse"] = "Hide the tool row"
+EN_STRINGS["richPage.ribbon.expand"] = "Show the tool row"
+EN_STRINGS["richPage.ribbon.groups.style"] = "Text style"
+EN_STRINGS["richPage.ribbon.groups.font"] = "Font"
+EN_STRINGS["richPage.ribbon.groups.paragraph"] = "Paragraph"
+EN_STRINGS["richPage.ribbon.groups.editing"] = "Editing"
+EN_STRINGS["richPage.ribbon.groups.blocks"] = "Blocks"
+EN_STRINGS["richPage.ribbon.groups.media"] = "Media"
+EN_STRINGS["richPage.ribbon.groups.boxes"] = "Boxes & cards"
+EN_STRINGS["richPage.ribbon.groups.structure"] = "Structure"
+EN_STRINGS["richPage.ribbon.groups.text"] = "Text"
+EN_STRINGS["richPage.ribbon.groups.sections"] = "Sections"
+EN_STRINGS["richPage.ribbon.groups.styles"] = "Styles"
+EN_STRINGS["richPage.ribbon.groups.view"] = "View"
+EN_STRINGS["richPage.ribbon.groups.check"] = "Check"
+EN_STRINGS["richPage.ribbon.groups.notes"] = "Notes"
+EN_STRINGS["richPage.ribbon.groups.help"] = "Help"
+EN_STRINGS["richPage.ribbon.picture"] = "Picture"
+EN_STRINGS["richPage.ribbon.video"] = "Video"
+EN_STRINGS["richPage.ribbon.textBox"] = "Text box"
+EN_STRINGS["richPage.ribbon.cards"] = "Cards"
+EN_STRINGS["richPage.ribbon.buttons"] = "Button"
+EN_STRINGS["richPage.ribbon.table"] = "Table"
+EN_STRINGS["richPage.ribbon.columns"] = "Columns"
+EN_STRINGS["richPage.ribbon.spacer"] = "Spacer"
+EN_STRINGS["richPage.ribbon.divider"] = "Divider"
+EN_STRINGS["richPage.ribbon.section"] = "Section"
+EN_STRINGS["richPage.ribbon.styles"] = "Text styles"
+EN_STRINGS["richPage.ribbon.templates"] = "Templates"
+EN_STRINGS["richPage.ribbon.outlines"] = "Block outlines"
+EN_STRINGS["richPage.ribbon.checker"] = "Page check"
+EN_STRINGS["richPage.ribbon.outline"] = "Page outline"
+EN_STRINGS["richPage.ribbon.find"] = "Find & replace"
+EN_STRINGS["richPage.ribbon.shortcuts"] = "Shortcuts"
+EN_STRINGS["richPage.video.url"] = "Video link (YouTube, Vimeo or an mp4 / webm file)"
+EN_STRINGS["richPage.video.invalid"] = "Only YouTube, Vimeo or video file links (mp4 / webm) are accepted"
+EN_STRINGS["richPage.video.insertAs"] = "Insert as"
+EN_STRINGS["richPage.video.asPlayer"] = "Video player"
+EN_STRINGS["richPage.video.asLink"] = "Link text"
+EN_STRINGS["richPage.video.asLinkHint"] = "The link stays as text; the link tools can turn it into a player later"
+EN_STRINGS["richPage.video.uploadFile"] = "Upload a video file…"
+EN_STRINGS["richPage.video.uploadHint"] = "Or drag a video file straight onto the page — it appears at once"
+EN_STRINGS["richPage.video.change"] = "Change video"
+EN_STRINGS["richPage.video.changeTitle"] = "Change the video link"
+EN_STRINGS["richPage.video.save"] = "Save"
+EN_STRINGS["richPage.video.pasted"] = "Video link added"
+EN_STRINGS["richPage.video.pastedHint"] = "Keep it as a link, or show it in a video player?"
+EN_STRINGS["richPage.video.showPlayer"] = "Show as player"
+EN_STRINGS["richPage.video.keepLink"] = "Keep as link"
+EN_STRINGS["richPage.video.showLink"] = "Show as link"
+EN_STRINGS["richPage.video.linkGone"] = "That link is no longer on the page"
+EN_STRINGS["richPage.video.size"] = "Size"
+EN_STRINGS["richPage.video.sizeHint"] = "Drag a corner to resize"
+EN_STRINGS["richPage.video.align"] = "Position"
+EN_STRINGS["richPage.video.alignLeft"] = "Left"
+EN_STRINGS["richPage.video.alignCenter"] = "Center"
+EN_STRINGS["richPage.video.alignRight"] = "Right"
+EN_STRINGS["richPage.video.open"] = "Open the video in a new tab"
+EN_STRINGS["richPage.video.autoplay"] = "Autoplay (muted, looping)"
+EN_STRINGS["richPage.video.poster"] = "Poster image"
+EN_STRINGS["richPage.video.posterPick"] = "Choose a poster image"
+EN_STRINGS["richPage.video.posterClear"] = "Remove the poster image"
+EN_STRINGS["richPage.video.remove"] = "Delete video"
+EN_STRINGS["richPage.video.kindYoutube"] = "YouTube"
+EN_STRINGS["richPage.video.kindVimeo"] = "Vimeo"
+EN_STRINGS["richPage.video.kindFile"] = "Video file"
+EN_STRINGS["richPage.upload.failed"] = "Upload failed"
+EN_STRINGS["richPage.upload.preparing"] = "Preparing…"

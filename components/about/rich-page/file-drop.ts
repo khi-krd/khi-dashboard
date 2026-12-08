@@ -1,10 +1,21 @@
 import type { Node as PMNode } from "@tiptap/pm/model"
-import { NodeSelection, TextSelection } from "@tiptap/pm/state"
+import { NodeSelection } from "@tiptap/pm/state"
 import type { EditorView } from "@tiptap/pm/view"
 import { toast } from "sonner"
 
 import { NS } from "@/components/about/about-strings"
 import { hostOf, nearestSection, sectionAt } from "@/components/about/rich-page/float"
+import {
+  makePlaceholder,
+  newUploadId,
+  placeholderMeta,
+  placeholderPos,
+  type Placeholder,
+  type PlaceholderKind,
+  type Placement,
+  type UploadId,
+} from "@/components/about/rich-page/upload-placeholders"
+import { prepareImage, type PreparedImage } from "@/components/about/rich-page/upload-prep"
 import {
   DEFAULT_FREE_ITEM,
   DEFAULT_VIDEO_EMBED,
@@ -25,95 +36,31 @@ export const isMediaFile = (f: File) => f.type.startsWith("image/") || f.type.st
 export const dragHasFiles = (e: { dataTransfer: DataTransfer | null }) =>
   Array.from(e.dataTransfer?.types ?? []).includes("Files")
 
-function imageSize(file: File): Promise<{ width?: number; height?: number }> {
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(file)
-    const img = new Image()
-    img.onload = () => {
-      resolve({ width: img.naturalWidth, height: img.naturalHeight })
-      URL.revokeObjectURL(url)
-    }
-    img.onerror = () => {
-      resolve({})
-      URL.revokeObjectURL(url)
-    }
-    img.src = url
-  })
+/** Uploads travelling at once: enough to use the line, never flooding it. */
+const POOL = 3
+/** Width of a dropped picture / video on its own line, in % of the line. */
+const FLOW_WIDTH = 60
+/** Width of a dropped picture / video as a floating item, in % of the section. */
+const FLOAT_WIDTH: Record<PlaceholderKind, number> = { image: 30, video: 44 }
+
+type Job = {
+  id: UploadId
+  kind: PlaceholderKind
+  file: File
+  /** Floating: the box the item takes; null = in the text flow. */
+  box: FreeBox | null
+  ph: Placeholder
 }
 
-type Uploaded = { kind: "image"; src: string; width?: number; height?: number } | { kind: "video"; src: string; name: string }
-
-/** Upload with a small pool so several files travel at once, never flooding the connection. */
-function makeUploader(files: File[], onProgress: (done: number, total: number, percent: number) => void) {
-  const total = files.length
-  const percents = files.map(() => 0)
-  let done = 0
-  let running = 0
-  const waiting: Array<() => void> = []
-  const report = () => onProgress(done, total, percents.reduce((a, b) => a + b, 0) / total)
-  const acquire = () =>
-    new Promise<void>((resolve) => {
-      if (running < 3) {
-        running++
-        resolve()
-      } else waiting.push(() => { running++; resolve() })
-    })
-  const release = () => {
-    running--
-    waiting.shift()?.()
-  }
-  return files.map(async (file, i): Promise<Uploaded | null> => {
-    await acquire()
-    try {
-      const isVideo = file.type.startsWith("video/")
-      const [res, size] = await Promise.all([
-        uploadMedia(file, "about", (p) => {
-          percents[i] = p
-          report()
-        }),
-        isVideo ? Promise.resolve({}) : imageSize(file),
-      ])
-      percents[i] = 100
-      return isVideo
-        ? { kind: "video", src: res.fileUrl, name: file.name.replace(/\.[^.]+$/, "") }
-        : { kind: "image", src: res.fileUrl, ...size }
-    } catch (err) {
-      toastApiError(err, S.failed(file.name))
-      return null
-    } finally {
-      done++
-      report()
-      release()
-    }
-  })
-}
-
-function nodeFor(view: EditorView, up: Uploaded, boxW: number | null): PMNode {
-  const { schema } = view.state
-  if (up.kind === "video") {
-    return schema.nodes.videoEmbed.create(
-      normalizeVideoEmbed({ ...DEFAULT_VIDEO_EMBED, file: up.src, title: up.name }),
-    )
-  }
-  const img = schema.nodes.pageImage.create(
-    normalizeImageAttrs({
-      src: up.src,
-      naturalWidth: up.width,
-      naturalHeight: up.height,
-      // On the page: a centred picture on its own line; floating: it fills its box.
-      layout: "block",
-      align: "center",
-      width: boxW != null ? 100 : 60,
-    }),
-  )
-  return schema.nodes.paragraph.create(null, img)
-}
+type Section = NonNullable<ReturnType<typeof sectionAt>>
 
 /**
- * Drop pictures and videos on the page: any number at once, uploaded in parallel with one
- * progress toast. They go where they were dropped — in the text flow after the block under the
- * pointer, or floating exactly under the pointer when dropped in a free section, on the white
- * space beside the text, or with Alt held.
+ * Drop pictures and videos on the page: any number at once. Each one is ON THE PAGE the moment it
+ * is dropped — shown from the file itself with a progress bar — and uploads in the background;
+ * when its bytes have arrived the real picture / player takes the placeholder's place. Large
+ * photos are shrunk before they travel (upload-prep.ts). They go where they were dropped: in the
+ * text flow after the block under the pointer, or floating exactly under the pointer when dropped
+ * in a free section, on the white space beside the text, or with Alt held.
  */
 export function dropFiles(
   view: EditorView,
@@ -136,81 +83,186 @@ export function dropFiles(
   const beside = !!at && !!bodyRect && (at.clientX < bodyRect.left || at.clientX > bodyRect.right)
   const floating = !!at && (section.free || at.alt || beside)
 
-  const toastId = toast.loading(S.uploading(0, media.length))
-  const uploads = makeUploader(media, (done, total) => {
-    toast.loading(S.uploading(done, total), { id: toastId })
+  // Where everything goes — decided now, once; later edits move it through the decoration mapping.
+  const anchor = floating ? section.pos + section.node.nodeSize - 1 : flowCursor(view, hit?.pos ?? view.state.selection.from, section)
+  const host = hostOf(section)
+  const hostRect = host.getBoundingClientRect()
+  const rtl = getComputedStyle(host).direction === "rtl"
+
+  const jobs: Job[] = media.map((file, i) => {
+    const kind: PlaceholderKind = file.type.startsWith("video/") ? "video" : "image"
+    const box = floating && at ? boxUnderPointer(at, i, kind, hostRect, rtl) : null
+    const ph = makePlaceholder(kind, file, box ? { flow: false, style: boxStyle(box) } : { flow: true, width: FLOW_WIDTH })
+    return { id: newUploadId(), kind, file, box, ph }
   })
 
-  void (async () => {
-    // Flow insertion point: right after the block under the pointer (else after the caret's block).
-    let cursor: number | null = null
-    let placed = 0
-    let last: { pos: number; node: PMNode } | null = null
-    for (let i = 0; i < uploads.length; i++) {
-      const up = await uploads[i]
-      if (!up) continue
-      const live = sectionAt(view, Math.min(hit?.pos ?? view.state.selection.from, view.state.doc.content.size)) ?? section
-      const schema = view.state.schema
-      let tr = view.state.tr
-      if (floating && at) {
-        // Centre the new item on the pointer; several files fan out so none hides another.
-        const w = up.kind === "video" ? 44 : 30
-        const host = hostOf(live)
-        const h = host.getBoundingClientRect()
-        const rtl = getComputedStyle(host).direction === "rtl"
-        const px = (w / 100) * h.width
-        const cx = at.clientX + i * 28
-        const left = cx - px / 2
-        const box: FreeBox = {
-          x: Math.max(-50, Math.min(150, Math.round(((rtl ? h.right - (left + px) : left - h.left) / (h.width || 1)) * 10000) / 100)),
-          y: Math.max(-50, Math.min(400, Math.round((((at.clientY + i * 28) - h.top - 40) / (h.height || 1)) * 10000) / 100)),
-          w,
-          r: 0,
-          z: Math.min(50, 1 + placed),
-          h: 0,
-        }
-        const item = schema.nodes.freeItem.create(
-          { ...DEFAULT_FREE_ITEM, d: freeBoxToString(box) },
-          nodeFor(view, up, w),
-        )
-        const end = live.pos + live.node.nodeSize - 1
-        tr = tr.insert(end, item)
-        last = { pos: end, node: item }
-      } else {
-        if (cursor == null) {
-          const $p = view.state.doc.resolve(Math.min(hit?.pos ?? view.state.selection.from, view.state.doc.content.size))
-          cursor = live.pos + live.node.nodeSize - 1
-          for (let d = $p.depth; d >= 1; d--) {
-            if ($p.node(d - 1).type.name === "pageSection") {
-              cursor = $p.after(d)
-              break
-            }
-          }
-        }
-        const node = nodeFor(view, up, null)
-        tr = tr.insert(cursor, node)
-        last = { pos: cursor, node }
-        cursor += node.nodeSize
-      }
-      placed++
-      view.dispatch(tr)
-    }
-    if (last) {
-      // Select what was added last: a picture's own toolbar opens, a video can be tuned at once.
-      try {
-        const tr = view.state.tr
-        const target = last.node.type.name === "freeItem" ? last.pos + 1 : last.pos
-        const sel = tr.doc.nodeAt(target)?.type.spec.selectable
-        tr.setSelection(
-          last.node.type.name === "videoEmbed" && sel ? NodeSelection.create(tr.doc, target) : TextSelection.near(tr.doc.resolve(Math.min(target + 1, tr.doc.content.size))),
-        )
-        view.dispatch(tr.scrollIntoView())
-      } catch {
-        // selection is only a convenience
-      }
-    }
-    if (placed) toast.success(S.uploaded(placed), { id: toastId })
-    else toast.dismiss(toastId)
-  })()
+  // 1. Placeholders at once: the picture is on the page before a byte has travelled.
+  view.dispatch(
+    placeholderMeta(view.state.tr, {
+      add: jobs.map((j, i) => ({ id: j.id, pos: anchor, side: i + 1, dom: j.ph.el })),
+    }),
+  )
+  // 2. Upload a few at a time; each one lands where its placeholder stands.
+  void runUploads(view, jobs)
   return true
+}
+
+/** Flow insertion point: right after the block under the pointer (else after the caret's block). */
+function flowCursor(view: EditorView, hitPos: number, section: Section): number {
+  const $p = view.state.doc.resolve(Math.min(hitPos, view.state.doc.content.size))
+  for (let d = $p.depth; d >= 1; d--) {
+    if ($p.node(d - 1).type.name === "pageSection") return $p.after(d)
+  }
+  return section.pos + section.node.nodeSize - 1
+}
+
+/** Centre the new item on the pointer; several files fan out so none hides another. */
+function boxUnderPointer(
+  at: { clientX: number; clientY: number },
+  i: number,
+  kind: PlaceholderKind,
+  h: DOMRect,
+  rtl: boolean,
+): FreeBox {
+  const w = FLOAT_WIDTH[kind]
+  const px = (w / 100) * h.width
+  const cx = at.clientX + i * 28
+  const left = cx - px / 2
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  return {
+    x: Math.max(-50, Math.min(150, r2(((rtl ? h.right - (left + px) : left - h.left) / (h.width || 1)) * 100))),
+    y: Math.max(-50, Math.min(400, r2(((at.clientY + i * 28 - h.top - 40) / (h.height || 1)) * 100))),
+    w,
+    r: 0,
+    z: Math.min(50, 1 + i),
+    h: 0,
+  }
+}
+
+/** The style a floating item carries (schema freeItemAttrs) — the placeholder sits exactly where the item will. */
+const boxStyle = (b: FreeBox) => `--dx: ${b.x}%; --dy: ${b.y}%; --dw: ${b.w}%; --dr: ${b.r}deg; --dz: ${b.z};`
+
+async function runUploads(view: EditorView, jobs: Job[]) {
+  const pending = new Set(jobs)
+  let placed = 0
+  let lastNode: { pos: number; node: PMNode } | null = null
+
+  const one = async (job: Job) => {
+    try {
+      const prepared: PreparedImage = job.kind === "image" ? await prepareImage(job.file) : { file: job.file }
+      const res = await uploadMedia(prepared.file, "about", (p) => job.ph.progress(p))
+      job.ph.progress(100)
+      if (view.isDestroyed) return
+      const node = nodeFor(view, job, res.fileUrl, prepared)
+      pending.delete(job)
+      const landed = land(view, job, node, jobs, pending)
+      if (landed != null) {
+        placed++
+        lastNode = { pos: landed, node }
+      }
+    } catch (err) {
+      pending.delete(job)
+      job.ph.fail()
+      toastApiError(err, S.failed(job.file.name))
+      // The failed placeholder lingers a moment (so the message makes sense), then goes.
+      window.setTimeout(() => {
+        if (!view.isDestroyed) view.dispatch(placeholderMeta(view.state.tr, { remove: [job.id] }))
+      }, 2500)
+    } finally {
+      job.ph.dispose()
+    }
+  }
+
+  // A small pool: the next file starts as soon as one of the POOL slots frees up.
+  const queue = [...jobs]
+  await Promise.all(
+    Array.from({ length: Math.min(POOL, queue.length) }, async () => {
+      for (let job = queue.shift(); job; job = queue.shift()) await one(job)
+    }),
+  )
+
+  if (view.isDestroyed) return
+  if (placed > 1) toast.success(S.uploaded(placed))
+  // One file: it is selected so its tools are at hand (the page does not scroll — it is already in view).
+  if (placed === 1 && lastNode) selectLanded(view, lastNode)
+}
+
+/** The node a finished upload becomes: a centred picture on its own line (filling a floating box), or a file player. */
+function nodeFor(view: EditorView, job: Job, src: string, prepared: PreparedImage): PMNode {
+  const { schema } = view.state
+  if (job.kind === "video") {
+    const video = schema.nodes.videoEmbed.create(
+      normalizeVideoEmbed({ ...DEFAULT_VIDEO_EMBED, file: src, title: job.file.name.replace(/\.[^.]+$/, "") }),
+    )
+    return job.box ? freeItem(view, job.box, video) : video
+  }
+  const img = schema.nodes.pageImage.create(
+    normalizeImageAttrs({
+      src,
+      naturalWidth: prepared.width,
+      naturalHeight: prepared.height,
+      layout: "block",
+      align: "center",
+      width: job.box ? 100 : FLOW_WIDTH,
+    }),
+  )
+  const para = schema.nodes.paragraph.create(null, img)
+  return job.box ? freeItem(view, job.box, para) : para
+}
+
+const freeItem = (view: EditorView, box: FreeBox, content: PMNode) =>
+  view.state.schema.nodes.freeItem.create({ ...DEFAULT_FREE_ITEM, d: freeBoxToString(box) }, content)
+
+/**
+ * Put the finished node where its placeholder stands and take the placeholder away — one
+ * transaction. Files dropped together keep their order: the placeholders of earlier files stay
+ * before the new node, later ones move after it. Returns the node's position, or null.
+ */
+function land(view: EditorView, job: Job, node: PMNode, jobs: Job[], pending: Set<Job>): number | null {
+  const state = view.state
+  const was = placeholderPos(state, job.id)
+  // The place it was dropped on is gone (its section was deleted): it goes after the caret's block instead.
+  const at = was ?? afterCaretBlock(state)
+  if (at == null) return null
+  const tr = state.tr
+  try {
+    tr.insert(at, node)
+  } catch {
+    return null
+  }
+  const remove: UploadId[] = [job.id]
+  const add: Placement[] = []
+  const mine = jobs.indexOf(job)
+  if (was != null) {
+    for (const other of jobs) {
+      if (!pending.has(other) || placeholderPos(state, other.id) !== was) continue
+      remove.push(other.id)
+      const i = jobs.indexOf(other)
+      add.push({ id: other.id, pos: i < mine ? at : at + node.nodeSize, side: i + 1, dom: other.ph.el })
+    }
+  }
+  view.dispatch(placeholderMeta(tr, { remove, add }).setMeta("addToHistory", true))
+  return at
+}
+
+/** After the block that holds the caret, inside its section. */
+function afterCaretBlock(state: EditorView["state"]): number | null {
+  const $p = state.selection.$from
+  for (let d = $p.depth; d >= 1; d--) {
+    if ($p.node(d - 1).type.name === "pageSection") return $p.after(d)
+  }
+  return null
+}
+
+function selectLanded(view: EditorView, last: { pos: number; node: PMNode }) {
+  try {
+    const tr = view.state.tr
+    // A floating item is selected whole; a picture on its own line is selected itself (inside its paragraph).
+    const target = last.node.type.name === "paragraph" ? last.pos + 1 : last.pos
+    const node = tr.doc.nodeAt(target)
+    if (!node || !node.type.spec.selectable) return
+    view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, target)))
+  } catch {
+    // selection is only a convenience
+  }
 }

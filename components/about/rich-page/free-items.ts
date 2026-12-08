@@ -11,6 +11,7 @@ import { NodeSelection, Plugin, PluginKey, Selection } from "@tiptap/pm/state"
 import { Decoration, DecorationSet, type EditorView, type NodeView } from "@tiptap/pm/view"
 import { NS } from "@/components/about/about-strings"
 import { moveFreeItemToSection, sectionAt } from "@/components/about/rich-page/float"
+import { keepScroll } from "@/components/about/rich-page/keep-scroll"
 import { keepInside, neededHeight, ratioFor, reanchorBox, type PlacedItem } from "@/lib/rich-page-section-fit"
 import { snapEdge, snapRect, type Guide } from "@/components/about/rich-page/snap"
 import { gatherTargets, hideGuides, showGuides } from "@/components/about/rich-page/snap-guides"
@@ -700,8 +701,11 @@ export class FreeItemView implements NodeView {
   private selectWhole() {
     const pos = this.getPos()
     if (pos == null) return
-    this.view.dispatch(this.view.state.tr.setSelection(NodeSelection.create(this.view.state.doc, pos)))
-    this.view.focus()
+    // (Held in place: Firefox would scroll to the selection's place in the text flow.)
+    keepScroll(this.view.dom, () => {
+      this.view.dispatch(this.view.state.tr.setSelection(NodeSelection.create(this.view.state.doc, pos)))
+      this.view.focus()
+    })
   }
 
   /** Whether the item is selected as a whole (its outline and handles show, arrows nudge it). */
