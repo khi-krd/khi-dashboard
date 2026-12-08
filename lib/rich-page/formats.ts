@@ -344,7 +344,23 @@ export type BlockSettings = {
 	wrap: boolean;
 	/** Hyphenation off (Latin text hyphenates by default). */
 	noHyphens: boolean;
+	/** Private admin note (§16.8): editor-only, never rendered, removed before the public page. */
+	note: string | null;
 };
+
+/** Longest private note (characters). */
+export const NOTE_MAX = 500;
+
+/** A note as stored: plain text on one line, capped; empty = none. */
+export function normalizeNote(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is being removed.
+	const v = value
+		.replace(/[\u0000-\u001f\u007f]/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+	return v ? v.slice(0, NOTE_MAX).trim() || null : null;
+}
 
 export const DEFAULT_BLOCK_SETTINGS: BlockSettings = {
 	indent: 0,
@@ -365,6 +381,7 @@ export const DEFAULT_BLOCK_SETTINGS: BlockSettings = {
 	colRule: false,
 	wrap: false,
 	noHyphens: false,
+	note: null,
 };
 
 const truthy = (v: unknown) => v === true || v === "true" || v === "";
@@ -406,6 +423,7 @@ export function normalizeBlockSettings(
 		colRule: !!cols && truthy(raw.colRule),
 		wrap: truthy(raw.wrap),
 		noHyphens: truthy(raw.noHyphens),
+		note: normalizeNote(raw.note),
 	};
 }
 
@@ -432,6 +450,7 @@ export function readBlockSettings(el: Element): BlockSettings {
 		colRule: has("data-col-rule"),
 		wrap: has("data-wrap"),
 		noHyphens: has("data-no-hyphens"),
+		note: a("data-note"),
 	});
 }
 
@@ -482,6 +501,8 @@ export function blockSettingsAttrs(s: BlockSettings): Record<string, string> {
 	if (s.wrap) out["data-wrap"] = "";
 	if (s.noHyphens) out["data-no-hyphens"] = "";
 	if (style.length) out.style = style.join(" ");
+	// Last, like the backend sanitizer writes it, so both stay byte-identical.
+	if (s.note) out["data-note"] = s.note;
 	return out;
 }
 
@@ -693,6 +714,8 @@ export const TEXT_STYLE_IDS = [
 	"code",
 	"link",
 	"list",
+	"cardtitle",
+	"cardtext",
 ] as const;
 export type TextStyleId = (typeof TEXT_STYLE_IDS)[number];
 
@@ -722,13 +745,281 @@ export type StyleProps = {
 
 export type CustomStyle = { id: string; name: string; props: StyleProps };
 
+/** Reusable section / block / table designs saved by the admin (dashboard only). */
+export const TEMPLATE_KINDS = ["section", "block", "table"] as const;
+export type TemplateKind = (typeof TEMPLATE_KINDS)[number];
+export type PageTemplate = {
+	id: string;
+	name: string;
+	kind: TemplateKind;
+	/** The editor's own HTML for that block (re-sanitized by the server). */
+	html: string;
+};
+export const MAX_TEMPLATES = 40;
+export const MAX_TEMPLATE_HTML = 60000;
+
+// ============================================================
+// Page options (spec §16.1, §16.6, §16.7): theme, visitor helpers, SEO, saved colours
+// ============================================================
+
+export const SHADOWS = ["none", "soft", "medium", "strong"] as const;
+export type ShadowId = (typeof SHADOWS)[number];
+export const SHADOW_CSS: Record<ShadowId, string> = {
+	none: "none",
+	soft: "0 1px 2px rgb(26 24 19 / 0.06), 0 8px 24px rgb(26 24 19 / 0.08)",
+	medium: "0 2px 6px rgb(26 24 19 / 0.1), 0 14px 32px rgb(26 24 19 / 0.14)",
+	strong: "0 4px 10px rgb(26 24 19 / 0.16), 0 22px 48px rgb(26 24 19 / 0.22)",
+};
+export const BUTTON_STYLES = ["square", "rounded", "pill"] as const;
+export type ButtonStyle = (typeof BUTTON_STYLES)[number];
+export const BUTTON_RADIUS: Record<ButtonStyle, string> = {
+	square: "0",
+	rounded: "0.5rem",
+	pill: "999px",
+};
+export const RANGES_THEME = {
+	/** Corner radius, px. */
+	radius: { min: 0, max: 32 },
+	/** Multiplier on section padding. */
+	spacing: { min: 0.75, max: 1.5 },
+} as const;
+
+/** The page's design tokens; every value is optional (missing = the site's own). */
+export type PageTheme = {
+	/** Literal colours only (hex / rgb): they replace the palette's own values. */
+	primary?: string;
+	accent?: string;
+	radius?: number;
+	shadow?: ShadowId;
+	button?: ButtonStyle;
+	spacing?: number;
+};
+
+/** Helpers shown to visitors, off unless switched on (§16.6). */
+export type VisitorOptions = {
+	progress?: boolean;
+	backTop?: boolean;
+	share?: boolean;
+};
+
+/** Share preview + meta tags for one language (§16.7). */
+export type SeoLang = { title?: string; description?: string; image?: string };
+export const SEO_LIMITS = { title: 120, description: 300, image: 500 } as const;
+
+/** Organization structured data (§16.7). */
+export type OrgInfo = {
+	name?: string;
+	logo?: string;
+	address?: string;
+	phone?: string;
+	email?: string;
+	social?: string[];
+};
+export const ORG_LIMITS = { text: 200, social: 8, url: 500 } as const;
+
+/**
+ * Reusable text snippets (§16.2): a company name, a phone number, an address…
+ * typed once and placed anywhere on the page; change it here and every place
+ * follows. One value per language (the page of that language shows its own).
+ */
+export type Snippet = { id: string; ckb: string; ku: string };
+export const MAX_SNIPPETS = 30;
+export const SNIPPET_MAX = 300;
+export const SNIPPET_ID = /^[a-z][a-z0-9-]{0,23}$/;
+
+/** Colours and gradients the admin saved to reuse (dashboard only). */
+export type SavedColors = { colors: string[]; gradients: string[] };
+export const MAX_SAVED = 24;
+
 export type TextStyles = {
 	v: 1;
 	styles: Partial<
 		Record<TextStyleId, { all?: StyleProps; ckb?: StyleProps; ku?: StyleProps }>
 	>;
 	custom: CustomStyle[];
+	/** Admin-only: never sent to the public page. */
+	templates?: PageTemplate[];
+	theme?: PageTheme;
+	visitor?: VisitorOptions;
+	seo?: { ckb?: SeoLang; ku?: SeoLang };
+	org?: OrgInfo;
+	/** Admin-only. */
+	saved?: SavedColors;
+	snippets?: Snippet[];
 };
+
+const LITERAL_COLOR = (value: unknown): string | null => {
+	const c = normalizeColor(value);
+	return c && !(PALETTE as readonly string[]).includes(c) ? c : null;
+};
+
+/** Absolute https URL or a site path ("/x.png"); nothing else (no javascript:, data:). */
+export function safeUrl(value: unknown, max = 500): string | null {
+	if (typeof value !== "string") return null;
+	const v = value.trim();
+	if (!v || v.length > max) return null;
+	if (/^https:\/\/[^\s"'<>]+$/i.test(v)) return v;
+	if (/^\/(?!\/)[^\s"'<>]*$/.test(v)) return v;
+	return null;
+}
+
+const clip = (value: unknown, max: number): string | null => {
+	if (typeof value !== "string") return null;
+	const v = value.replace(/\s+/g, " ").trim().slice(0, max);
+	return v || null;
+};
+
+function normalizeTheme(raw: unknown): PageTheme | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const r = raw as Record<string, unknown>;
+	const out: PageTheme = {};
+	const primary = LITERAL_COLOR(r.primary);
+	if (primary) out.primary = primary;
+	const accent = LITERAL_COLOR(r.accent);
+	if (accent) out.accent = accent;
+	const radius = clampTo(
+		r.radius,
+		RANGES_THEME.radius.min,
+		RANGES_THEME.radius.max,
+		0,
+	);
+	if (radius !== null) out.radius = radius;
+	const shadow = pick(r.shadow, SHADOWS);
+	if (shadow) out.shadow = shadow;
+	const button = pick(r.button, BUTTON_STYLES);
+	if (button) out.button = button;
+	const spacing = clampTo(
+		r.spacing,
+		RANGES_THEME.spacing.min,
+		RANGES_THEME.spacing.max,
+		2,
+	);
+	if (spacing !== null && spacing !== 1) out.spacing = spacing;
+	return Object.keys(out).length ? out : undefined;
+}
+
+function normalizeVisitor(raw: unknown): VisitorOptions | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const r = raw as Record<string, unknown>;
+	const out: VisitorOptions = {};
+	for (const k of ["progress", "backTop", "share"] as const) {
+		if (r[k] === true) out[k] = true;
+	}
+	return Object.keys(out).length ? out : undefined;
+}
+
+function normalizeSeoLang(raw: unknown): SeoLang | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const r = raw as Record<string, unknown>;
+	const out: SeoLang = {};
+	const title = clip(r.title, SEO_LIMITS.title);
+	if (title) out.title = title;
+	const description = clip(r.description, SEO_LIMITS.description);
+	if (description) out.description = description;
+	const image = safeUrl(r.image, SEO_LIMITS.image);
+	if (image) out.image = image;
+	return Object.keys(out).length ? out : undefined;
+}
+
+const PHONE = /^[+\d][\d\s().-]{2,30}$/;
+const EMAIL = /^[^\s@<>"']{1,64}@[^\s@<>"']{1,200}\.[a-z]{2,24}$/i;
+
+function normalizeOrg(raw: unknown): OrgInfo | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const r = raw as Record<string, unknown>;
+	const out: OrgInfo = {};
+	const name = clip(r.name, ORG_LIMITS.text);
+	if (name) out.name = name;
+	const logo = safeUrl(r.logo, ORG_LIMITS.url);
+	if (logo) out.logo = logo;
+	const address = clip(r.address, ORG_LIMITS.text);
+	if (address) out.address = address;
+	const phone = clip(r.phone, 32);
+	if (phone && PHONE.test(phone)) out.phone = phone;
+	const email = clip(r.email, 254);
+	if (email && EMAIL.test(email)) out.email = email;
+	const social = (Array.isArray(r.social) ? r.social : [])
+		.map((u) => safeUrl(u, ORG_LIMITS.url))
+		.filter((u): u is string => !!u && u.startsWith("https://"))
+		.slice(0, ORG_LIMITS.social);
+	if (social.length) out.social = [...new Set(social)];
+	return Object.keys(out).length ? out : undefined;
+}
+
+function normalizeSnippets(raw: unknown): Snippet[] | undefined {
+	if (!Array.isArray(raw)) return undefined;
+	const seen = new Set<string>();
+	const out: Snippet[] = [];
+	for (const item of raw) {
+		if (out.length >= MAX_SNIPPETS) break;
+		if (!item || typeof item !== "object") continue;
+		const r = item as Record<string, unknown>;
+		const id = typeof r.id === "string" ? r.id.trim() : "";
+		if (!SNIPPET_ID.test(id) || seen.has(id)) continue;
+		seen.add(id);
+		out.push({
+			id,
+			ckb: clip(r.ckb, SNIPPET_MAX) ?? "",
+			ku: clip(r.ku, SNIPPET_MAX) ?? "",
+		});
+	}
+	return out.length ? out : undefined;
+}
+
+/** The snippet values of one language, as the renderer takes them. */
+export function snippetValues(
+	snippets: readonly Snippet[] | undefined,
+	lang: "ckb" | "ku",
+): Record<string, string> {
+	return Object.fromEntries((snippets ?? []).map((s) => [s.id, s[lang]]));
+}
+
+function normalizeSaved(raw: unknown): SavedColors | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const r = raw as Record<string, unknown>;
+	const colors = [
+		...new Set(
+			(Array.isArray(r.colors) ? r.colors : [])
+				.map((c) => LITERAL_COLOR(c))
+				.filter((c): c is string => !!c),
+		),
+	].slice(0, MAX_SAVED);
+	const gradients = [
+		...new Set(
+			(Array.isArray(r.gradients) ? r.gradients : [])
+				.map((g) => {
+					const parts = String(g ?? "")
+						.trim()
+						.split(/\s+/)
+						.map((p) => LITERAL_COLOR(p));
+					return parts.length === 2 && parts[0] && parts[1]
+						? `${parts[0]} ${parts[1]}`
+						: null;
+				})
+				.filter((g): g is string => !!g),
+		),
+	].slice(0, MAX_SAVED);
+	return colors.length || gradients.length ? { colors, gradients } : undefined;
+}
+
+/** Design tokens → CSS custom properties on the page's viewport (read by rich-page.css). */
+export function themeCss(theme: PageTheme | undefined, scope: string): string {
+	if (!theme) return "";
+	const v: string[] = [];
+	if (theme.primary) {
+		v.push(`--rc-c-primary: ${theme.primary};`);
+		v.push(`--rc-c-brand: ${theme.primary};`);
+	}
+	if (theme.accent) v.push(`--rc-c-warning: ${theme.accent};`);
+	if (theme.radius !== undefined) {
+		v.push(`--rc-radius: ${theme.radius}px;`);
+		v.push(`--rc-radius-image: ${theme.radius}px;`);
+	}
+	if (theme.shadow) v.push(`--rc-shadow-card: ${SHADOW_CSS[theme.shadow]};`);
+	if (theme.button) v.push(`--rc-btn-radius: ${BUTTON_RADIUS[theme.button]};`);
+	if (theme.spacing !== undefined) v.push(`--rc-space: ${theme.spacing};`);
+	return v.length ? `${scope} { ${v.join(" ")} }` : "";
+}
 
 export const EMPTY_TEXT_STYLES: TextStyles = { v: 1, styles: {}, custom: [] };
 export const CUSTOM_STYLE_ID = /^[a-z][a-z0-9-]{0,39}$/;
@@ -821,6 +1112,44 @@ export function normalizeTextStyles(raw: unknown): TextStyles {
 		seen.add(id);
 		out.custom.push({ id, name, props: normalizeProps(r.props) ?? {} });
 	}
+	const templates: PageTemplate[] = [];
+	const seenTemplates = new Set<string>();
+	for (const t of Array.isArray(v.templates) ? v.templates : []) {
+		if (templates.length >= MAX_TEMPLATES) break;
+		const r = (t ?? {}) as Record<string, unknown>;
+		const id = typeof r.id === "string" ? r.id : "";
+		const name = typeof r.name === "string" ? r.name.trim().slice(0, 60) : "";
+		const kind = pick(r.kind, TEMPLATE_KINDS);
+		const html = typeof r.html === "string" ? r.html : "";
+		if (
+			!CUSTOM_STYLE_ID.test(id) ||
+			seenTemplates.has(id) ||
+			!name ||
+			!kind ||
+			!html ||
+			html.length > MAX_TEMPLATE_HTML
+		)
+			continue;
+		seenTemplates.add(id);
+		templates.push({ id, name, kind, html });
+	}
+	if (templates.length) out.templates = templates;
+	const theme = normalizeTheme(v.theme);
+	if (theme) out.theme = theme;
+	const visitor = normalizeVisitor(v.visitor);
+	if (visitor) out.visitor = visitor;
+	if (v.seo && typeof v.seo === "object") {
+		const seo = v.seo as Record<string, unknown>;
+		const ckb = normalizeSeoLang(seo.ckb);
+		const ku = normalizeSeoLang(seo.ku);
+		if (ckb || ku) out.seo = { ...(ckb ? { ckb } : {}), ...(ku ? { ku } : {}) };
+	}
+	const org = normalizeOrg(v.org);
+	if (org) out.org = org;
+	const saved = normalizeSaved(v.saved);
+	if (saved) out.saved = saved;
+	const snippets = normalizeSnippets(v.snippets);
+	if (snippets) out.snippets = snippets;
 	return out;
 }
 
@@ -899,6 +1228,8 @@ export function textStylesCss(
 ): string {
 	const ts = normalizeTextStyles(input);
 	const out: string[] = [];
+	const theme = themeCss(ts.theme, scope);
+	if (theme) out.push(theme);
 	for (const lang of ["ckb", "ku"] as const) {
 		const doc = `${scope} .rc-doc:lang(${lang})`;
 		const base: string[] = [];

@@ -82,7 +82,7 @@ export function AboutRichPageCard({
       return
     }
     if (!window.confirm(S.designer.publishConfirm)) return
-    publishMut.mutate(d.revision, {
+    publishMut.mutate({ baseRevision: d.revision }, {
       onSuccess: () => {
         toast(S.designer.published)
         onSaved()

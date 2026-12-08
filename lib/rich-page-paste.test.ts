@@ -22,12 +22,23 @@ describe("About designer paste cleanup", () => {
     )
   })
 
-  it("maps headings to H2 / H3, keeps links, drops images and attributes", () => {
+  it("keeps heading levels (H1 becomes H2), keeps links, drops images and attributes", () => {
     const html =
-      '<h1 class="Title">T</h1><h4 style="color:red">S</h4><p class="MsoNormal" style="margin:0"><a href="https://khi.krd" style="color:blue" onclick="x()">link</a><img src="file:///C:/x.png"></p>'
+      '<h1 class="Title">T</h1><h4 style="color:red">S</h4><h6>F</h6><p class="MsoNormal" style="margin:0"><a href="https://khi.krd" style="color:blue" onclick="x()">link</a><img src="file:///C:/x.png"></p>'
     expect(cleanPastedHtml(html)).toBe(
-      '<h2>T</h2><h3>S</h3><p><a href="https://khi.krd">link</a></p>',
+      '<h2>T</h2><h4>S</h4><h6>F</h6><p><a href="https://khi.krd">link</a></p>',
     )
+  })
+
+  it("keeps merged cells and alignment, drops every other attribute", () => {
+    const html =
+      '<table class="x" style="width:90%"><tr><th colspan="2" style="text-align:center;color:red" onclick="x()">H</th></tr><tr><td rowspan="2" align="right">a</td><td colspan="1">b</td></tr></table><p style="text-align: justify; margin:0">p</p>'
+    const out = cleanPastedHtml(html)
+    expect(out).toContain('<th colspan="2" style="text-align: center">H</th>')
+    expect(out).toContain('<td rowspan="2" style="text-align: right">a</td>')
+    expect(out).toContain("<td>b</td>")
+    expect(out).toContain('<p style="text-align: justify">p</p>')
+    expect(out).not.toMatch(/onclick|class=|width|color/)
   })
 
   it("leaves content copied inside the editor untouched", () => {

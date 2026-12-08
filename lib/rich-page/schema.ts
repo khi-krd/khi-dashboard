@@ -47,8 +47,17 @@ import {
 	type Node as PMNode,
 	type Schema,
 } from "@tiptap/pm/model";
+import { NodeSelection } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
-import { BLOCK_ALIGNS, HEADING_LEVELS } from "./formats";
+import {
+	EXTRA_BLOCK_KINDS,
+	EXTRA_COLUMN_BLOCKS,
+	EXTRA_EXTENSIONS,
+	type ExtraBlockKind,
+	extraSkeleton,
+} from "./extras";
+import { BLOCK_ALIGNS, HEADING_LEVELS, normalizeNote } from "./formats";
+import { hotspotAttr, normalizeHotspots } from "./hotspots";
 import { ICON_NAMES } from "./icons";
 import {
 	Abbr,
@@ -179,8 +188,31 @@ export type TableVAlign = (typeof TABLE_VALIGNS)[number];
 export const SECTION_KINDS = ["text", "free"] as const;
 export type SectionKind = (typeof SECTION_KINDS)[number];
 
-export const SECTION_WIDTHS = ["reading", "wide", "full"] as const;
+export const SECTION_WIDTHS = ["reading", "wide", "full", "custom"] as const;
 export type SectionWidth = (typeof SECTION_WIDTHS)[number];
+
+/**
+ * "custom" is the Word-style page margin: the text area is the page minus a
+ * start and an end margin, each a percentage of the page width. The start
+ * margin is the right one in RTL, so a page keeps its shape in both languages.
+ */
+export const SECTION_MARGIN = { min: 0, max: 45, fallback: 8 } as const;
+
+/**
+ * Shape divider on a section's bottom (or top) edge (spec §16.4): a wave,
+ * curve, slant or triangle painted in the NEXT section's colour so the two
+ * join smoothly. One per section.
+ */
+export const SECTION_DIVIDERS = [
+	"none",
+	"wave",
+	"curve",
+	"slant",
+	"triangle",
+] as const;
+export type SectionDivider = (typeof SECTION_DIVIDERS)[number];
+export const DIVIDER_POSITIONS = ["bottom", "top"] as const;
+export const DIVIDER_HEIGHT = { min: 24, max: 200, fallback: 72 } as const;
 
 /** Padding scale → rem (the values in --pt / --pb). */
 export const SECTION_PADS = ["s", "m", "l", "xl"] as const;
@@ -281,6 +313,12 @@ export function isSafeImageSrc(value: unknown): value is string {
 	return /^https?:\/\//i.test(src);
 }
 
+/** Section background videos: an image-style URL that points at a video file. */
+const BG_VIDEO_FILE = /\.(?:mp4|webm|ogv|m4v)(?:\?[\w=&%.,-]*)?$/i;
+export function isSafeBgVideo(value: unknown): value is string {
+	return isSafeImageSrc(value) && BG_VIDEO_FILE.test((value as string).trim());
+}
+
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
 const VIMEO_ID = /^\d{6,12}$/;
 
@@ -355,6 +393,27 @@ export type AnimKind = (typeof ANIM_KINDS)[number];
 export const ANIM_DUR = { min: 0.2, max: 2, fallback: 0.6 } as const;
 export const ANIM_DELAY_MAX = 3;
 
+/**
+ * Image look extras (spec §16.3): a shape mask and five filters. The filters
+ * are percentages (blur in px) so every value is a whole number the sanitizers
+ * can range-check; defaults emit nothing.
+ */
+export const IMAGE_MASKS = [
+	"none",
+	"circle",
+	"rounded",
+	"arch",
+	"blob",
+] as const;
+export type ImageMask = (typeof IMAGE_MASKS)[number];
+export const IMAGE_FILTERS = {
+	fb: { min: 50, max: 150, fallback: 100 }, // brightness %
+	fc: { min: 50, max: 150, fallback: 100 }, // contrast %
+	fs: { min: 0, max: 200, fallback: 100 }, // saturation %
+	fg: { min: 0, max: 100, fallback: 0 }, // grayscale %
+	fbl: { min: 0, max: 10, fallback: 0 }, // blur px
+} as const;
+
 export const IMAGE_HOVERS = ["none", "zoom", "lift"] as const;
 export type ImageHover = (typeof IMAGE_HOVERS)[number];
 export const TABLE_HOVERS = ["none", "row"] as const;
@@ -419,6 +478,9 @@ export function animStyleVars(a: AnimAttrs): string {
 export type SectionAttrs = {
 	kind: SectionKind;
 	width: SectionWidth;
+	/** Start / end margins in % of the page width — only read when width is "custom". */
+	marginStart: number;
+	marginEnd: number;
 	padTop: SectionPad;
 	padBot: SectionPad;
 	bg: SectionBg;
@@ -426,6 +488,10 @@ export type SectionAttrs = {
 	bgColor: string;
 	bgColor2: string;
 	bgImage: string | null;
+	/** Muted looping video behind the section (the background image is its poster). */
+	bgVideo: string | null;
+	/** Subtle parallax of the background image (off with "reduce motion"). */
+	bgParallax: boolean;
 	bgOverlay: string;
 	/** Overlay strength, percent. */
 	bgOpacity: number;
@@ -445,17 +511,30 @@ export type SectionAttrs = {
 	anim: AnimKind;
 	animDur: number;
 	animDelay: number;
+	/** Shape divider on the bottom / top edge. */
+	divider: SectionDivider;
+	dividerPos: (typeof DIVIDER_POSITIONS)[number];
+	/** The colour of the shape (hex / rgb); empty = the site surface colour. */
+	dividerColor: string;
+	dividerH: number;
+	dividerFlip: boolean;
+	/** Private admin note (§16.8): saved with the draft, never shown on the website. */
+	note: string;
 };
 
 export const DEFAULT_SECTION_ATTRS: SectionAttrs = {
 	kind: "text",
 	width: "reading",
+	marginStart: SECTION_MARGIN.fallback,
+	marginEnd: SECTION_MARGIN.fallback,
 	padTop: "m",
 	padBot: "m",
 	bg: "none",
 	bgColor: "",
 	bgColor2: "",
 	bgImage: null,
+	bgVideo: null,
+	bgParallax: false,
 	bgOverlay: "",
 	bgOpacity: 60,
 	minH: 0,
@@ -467,6 +546,12 @@ export const DEFAULT_SECTION_ATTRS: SectionAttrs = {
 	anim: "none",
 	animDur: ANIM_DUR.fallback,
 	animDelay: 0,
+	divider: "none",
+	dividerPos: "bottom",
+	dividerColor: "",
+	dividerH: DIVIDER_HEIGHT.fallback,
+	dividerFlip: false,
+	note: "",
 };
 
 const COLOR_VALUE =
@@ -493,12 +578,28 @@ export function normalizeSectionAttrs(
 	return {
 		kind: oneOf(raw.kind, SECTION_KINDS, "text"),
 		width: oneOf(raw.width, SECTION_WIDTHS, "reading"),
+		marginStart: clampNumber(
+			raw.marginStart,
+			SECTION_MARGIN.min,
+			SECTION_MARGIN.max,
+			SECTION_MARGIN.fallback,
+			1,
+		),
+		marginEnd: clampNumber(
+			raw.marginEnd,
+			SECTION_MARGIN.min,
+			SECTION_MARGIN.max,
+			SECTION_MARGIN.fallback,
+			1,
+		),
 		padTop: oneOf(raw.padTop, SECTION_PADS, "m"),
 		padBot: oneOf(raw.padBot, SECTION_PADS, "m"),
 		bg: oneOf(raw.bg, SECTION_BGS, "none"),
 		bgColor: colorOrEmpty(raw.bgColor),
 		bgColor2: colorOrEmpty(raw.bgColor2),
 		bgImage: isSafeImageSrc(raw.bgImage) ? String(raw.bgImage).trim() : null,
+		bgVideo: isSafeBgVideo(raw.bgVideo) ? String(raw.bgVideo).trim() : null,
+		bgParallax: raw.bgParallax === true || raw.bgParallax === "true",
 		bgOverlay: colorOrEmpty(raw.bgOverlay),
 		bgOpacity: clampNumber(raw.bgOpacity, 0, 90, 60, 0),
 		minH: clampNumber(raw.minH, 0, 100, 0, 0),
@@ -512,6 +613,18 @@ export function normalizeSectionAttrs(
 		freeArT: freeArValue(raw.freeArT),
 		freeArM: freeArValue(raw.freeArM),
 		...normalizeAnimAttrs(raw),
+		divider: oneOf(raw.divider, SECTION_DIVIDERS, "none"),
+		dividerPos: oneOf(raw.dividerPos, DIVIDER_POSITIONS, "bottom"),
+		dividerColor: colorOrEmpty(raw.dividerColor),
+		dividerH: clampNumber(
+			raw.dividerH,
+			DIVIDER_HEIGHT.min,
+			DIVIDER_HEIGHT.max,
+			DIVIDER_HEIGHT.fallback,
+			0,
+		),
+		dividerFlip: raw.dividerFlip === true || raw.dividerFlip === "true",
+		note: normalizeNote(raw.note) ?? "",
 	};
 }
 
@@ -521,6 +634,9 @@ export function sectionStyle(a: SectionAttrs): string {
 		`--pt: ${num(SECTION_PAD_REM[a.padTop])}rem;`,
 		`--pb: ${num(SECTION_PAD_REM[a.padBot])}rem;`,
 	];
+	if (a.width === "custom") {
+		parts.push(`--ms: ${num(a.marginStart)};`, `--me: ${num(a.marginEnd)};`);
+	}
 	if (
 		a.bg === "color" ||
 		a.bg === "gradient" ||
@@ -543,6 +659,10 @@ export function sectionStyle(a: SectionAttrs): string {
 	if (a.freeArM > 0) parts.push(`--farm: ${num(a.freeArM)};`);
 	const animVars = animStyleVars(a);
 	if (animVars) parts.push(animVars);
+	if (a.divider !== "none") {
+		parts.push(`--dvh: ${num(a.dividerH)}px;`);
+		if (a.dividerColor) parts.push(`--dvc: ${a.dividerColor};`);
+	}
 	return parts.join(" ");
 }
 
@@ -556,6 +676,10 @@ export function sectionWrapperAttrs(a: SectionAttrs): Record<string, string> {
 		"data-pad-bot": a.padBot,
 		"data-bg": a.bg,
 	};
+	if (a.width === "custom") {
+		out["data-ms"] = num(a.marginStart);
+		out["data-me"] = num(a.marginEnd);
+	}
 	if (a.bg === "color" || a.bg === "gradient") {
 		if (a.bgColor) out["data-bg-color"] = a.bgColor;
 		if (a.bg === "gradient" && a.bgColor2) out["data-bg-color2"] = a.bgColor2;
@@ -566,6 +690,8 @@ export function sectionWrapperAttrs(a: SectionAttrs): Record<string, string> {
 			out["data-bg-overlay"] = a.bgOverlay;
 			out["data-bg-opacity"] = num(a.bgOpacity);
 		}
+		if (a.bgVideo) out["data-bg-video"] = a.bgVideo;
+		if (a.bgParallax) out["data-bg-parallax"] = "true";
 	}
 	if (a.minH > 0) out["data-min-h"] = num(a.minH);
 	if (a.freeAr > 0) out["data-free-ar"] = num(a.freeAr);
@@ -574,7 +700,17 @@ export function sectionWrapperAttrs(a: SectionAttrs): Record<string, string> {
 	if (a.anchor) out.id = a.anchor;
 	if (a.hide.length) out["data-hide"] = a.hide.join(" ");
 	Object.assign(out, animDataAttrs(a));
+	if (a.divider !== "none") {
+		out["data-divider"] = a.divider;
+		if (a.dividerPos === "top") out["data-divider-pos"] = "top";
+		if (a.dividerH !== DIVIDER_HEIGHT.fallback) {
+			out["data-divider-h"] = num(a.dividerH);
+		}
+		if (a.dividerFlip) out["data-divider-flip"] = "true";
+		if (a.dividerColor) out["data-divider-color"] = a.dividerColor;
+	}
 	out.style = sectionStyle(a);
+	if (a.note) out["data-note"] = a.note;
 	return out;
 }
 
@@ -602,12 +738,16 @@ export const PageSection = Node.create({
 			normalizeSectionAttrs({
 				kind: element.getAttribute("data-kind"),
 				width: element.getAttribute("data-width"),
+				marginStart: element.getAttribute("data-ms"),
+				marginEnd: element.getAttribute("data-me"),
 				padTop: element.getAttribute("data-pad-top"),
 				padBot: element.getAttribute("data-pad-bot"),
 				bg: element.getAttribute("data-bg"),
 				bgColor: element.getAttribute("data-bg-color"),
 				bgColor2: element.getAttribute("data-bg-color2"),
 				bgImage: element.getAttribute("data-bg-image"),
+				bgVideo: element.getAttribute("data-bg-video"),
+				bgParallax: element.getAttribute("data-bg-parallax"),
 				bgOverlay: element.getAttribute("data-bg-overlay"),
 				bgOpacity: element.getAttribute("data-bg-opacity"),
 				minH: element.getAttribute("data-min-h"),
@@ -619,6 +759,12 @@ export const PageSection = Node.create({
 				anim: element.getAttribute("data-anim"),
 				animDur: element.getAttribute("data-anim-dur"),
 				animDelay: element.getAttribute("data-anim-delay"),
+				divider: element.getAttribute("data-divider"),
+				dividerPos: element.getAttribute("data-divider-pos"),
+				dividerColor: element.getAttribute("data-divider-color"),
+				dividerH: element.getAttribute("data-divider-h"),
+				dividerFlip: element.getAttribute("data-divider-flip"),
+				note: element.getAttribute("data-note"),
 			});
 		return [
 			{ tag: "section.rc-sec", contentElement: ".rc-sec-body", getAttrs },
@@ -678,14 +824,15 @@ export const COLUMN_STACKS = ["normal", "reverse"] as const;
 export type ColumnStack = (typeof COLUMN_STACKS)[number];
 
 /** What a column holds: every block except columns themselves (no nesting). */
-export const COLUMN_CONTENT =
-	"(paragraph | heading | bulletList | orderedList | definitionList | blockquote | callout | codeBlock | horizontalRule | cardGroup | videoEmbed | spacer | aboutTimeline | aboutStats | aboutQuote | aboutFaq | aboutLogos | aboutGallery | aboutMap | aboutSocial | aboutIcon | aboutShape | aboutToc)+";
+export const COLUMN_CONTENT = `(paragraph | heading | bulletList | orderedList | definitionList | blockquote | callout | codeBlock | horizontalRule | cardGroup | videoEmbed | spacer | aboutTimeline | aboutStats | aboutQuote | aboutFaq | aboutLogos | aboutGallery | aboutMap | aboutSocial | aboutIcon | aboutShape | aboutToc | ${EXTRA_COLUMN_BLOCKS.join(" | ")})+`;
 
 export type ColumnsAttrs = {
 	/** Percent per column, in document order; adds up to 100. */
 	widths: number[];
 	/** On phones the columns stack; "reverse" puts the last one first. */
 	stack: ColumnStack;
+	/** 1-based column that stays in view while the others scroll (desktop only); 0 = none. */
+	sticky: number;
 };
 
 export function equalColumnWidths(count: number): number[] {
@@ -738,6 +885,7 @@ export function normalizeColumnsAttrs(
 	return {
 		widths: normalizeColumnWidths(raw.widths, count),
 		stack: oneOf(raw.stack, COLUMN_STACKS, "normal"),
+		sticky: clampNumber(raw.sticky, 0, count, 0, 0),
 	};
 }
 
@@ -752,6 +900,7 @@ export function columnsWrapperAttrs(a: ColumnsAttrs): Record<string, string> {
 		"data-widths": a.widths.map(num).join(" "),
 	};
 	if (a.stack === "reverse") out["data-stack"] = "reverse";
+	if (a.sticky > 0) out["data-sticky"] = num(a.sticky);
 	out.style = columnsStyle(a);
 	return out;
 }
@@ -772,6 +921,7 @@ export const Columns = Node.create({
 		return {
 			widths: attr([50, 50]),
 			stack: attr("normal"),
+			sticky: attr(0),
 		};
 	},
 
@@ -785,6 +935,7 @@ export const Columns = Node.create({
 						{
 							widths: el.getAttribute("data-widths"),
 							stack: el.getAttribute("data-stack"),
+							sticky: el.getAttribute("data-sticky"),
 						},
 						columnChildren(el),
 					);
@@ -901,6 +1052,14 @@ export type PageImageAttrs = {
 	lightbox: boolean;
 	/** Hover effect (spec §12) — "none" emits nothing. */
 	hover: ImageHover;
+	mask: ImageMask;
+	fb: number;
+	fc: number;
+	fs: number;
+	fg: number;
+	fbl: number;
+	/** Hotspots (§16.3) in their canonical stored form — see hotspots.ts. "" = none. */
+	hs: string;
 };
 
 export const DEFAULT_IMAGE_ATTRS: PageImageAttrs = {
@@ -925,6 +1084,13 @@ export const DEFAULT_IMAGE_ATTRS: PageImageAttrs = {
 	border: false,
 	lightbox: false,
 	hover: "none",
+	mask: "none",
+	fb: 100,
+	fc: 100,
+	fs: 100,
+	fg: 0,
+	fbl: 0,
+	hs: "",
 };
 
 /** Opacity actually painted — behind-text images are capped. */
@@ -950,6 +1116,11 @@ export function imageStyle(a: PageImageAttrs): string {
 		parts.push(`--fx: ${num(a.fx)}%;`, `--fy: ${num(a.fy)}%;`);
 	}
 	if (a.rotate !== 0) parts.push(`--rot: ${num(a.rotate)}deg;`);
+	if (a.fb !== 100) parts.push(`--fb: ${num(a.fb / 100)};`);
+	if (a.fc !== 100) parts.push(`--fc: ${num(a.fc / 100)};`);
+	if (a.fs !== 100) parts.push(`--fs: ${num(a.fs / 100)};`);
+	if (a.fg !== 0) parts.push(`--fg: ${num(a.fg / 100)};`);
+	if (a.fbl !== 0) parts.push(`--fbl: ${num(a.fbl)}px;`);
 	// "--w: 40%; --x: 10%;" — the canonical form browsers and happy-dom both
 	// serialize unchanged, so editor and website HTML stay byte-identical.
 	return parts.join(" ");
@@ -993,7 +1164,23 @@ export function normalizeImageAttrs(
 		border: raw.border === true || raw.border === "true",
 		lightbox: raw.lightbox === true || raw.lightbox === "true",
 		hover: oneOf(raw.hover, IMAGE_HOVERS, "none"),
+		mask: oneOf(raw.mask, IMAGE_MASKS, "none"),
+		fb: filterValue(raw.fb, "fb"),
+		fc: filterValue(raw.fc, "fc"),
+		fs: filterValue(raw.fs, "fs"),
+		fg: filterValue(raw.fg, "fg"),
+		fbl: filterValue(raw.fbl, "fbl"),
+		hs: hotspotAttr(raw.hs, isSafeHref),
 	};
+}
+
+/** The picture's hotspots, ready for the editor and the renderer. */
+export const hotspotsOf = (a: { hs?: unknown }) =>
+	normalizeHotspots(a.hs, isSafeHref);
+
+function filterValue(value: unknown, key: keyof typeof IMAGE_FILTERS) {
+	const f = IMAGE_FILTERS[key];
+	return clampNumber(value, f.min, f.max, f.fallback, 0);
 }
 
 /** `<span class="rc-img">` attributes, in a fixed order. */
@@ -1021,6 +1208,13 @@ export function imageWrapperAttrs(a: PageImageAttrs): Record<string, string> {
 	if (a.border) out["data-border"] = "true";
 	if (a.lightbox) out["data-lightbox"] = "true";
 	if (a.hover !== "none") out["data-hover"] = a.hover;
+	if (a.mask !== "none") out["data-mask"] = a.mask;
+	if (a.fb !== 100) out["data-fb"] = num(a.fb);
+	if (a.fc !== 100) out["data-fc"] = num(a.fc);
+	if (a.fs !== 100) out["data-fs"] = num(a.fs);
+	if (a.fg !== 0) out["data-fg"] = num(a.fg);
+	if (a.fbl !== 0) out["data-fbl"] = num(a.fbl);
+	if (a.hs) out["data-hs"] = a.hs;
 	out.style = imageStyle(a);
 	return out;
 }
@@ -1148,6 +1342,13 @@ export const PageImage = Node.create({
 						border: el.getAttribute("data-border"),
 						lightbox: el.getAttribute("data-lightbox"),
 						hover: el.getAttribute("data-hover"),
+						mask: el.getAttribute("data-mask"),
+						fb: el.getAttribute("data-fb"),
+						fc: el.getAttribute("data-fc"),
+						fs: el.getAttribute("data-fs"),
+						fg: el.getAttribute("data-fg"),
+						fbl: el.getAttribute("data-fbl"),
+						hs: el.getAttribute("data-hs"),
 					});
 					return a.src ? a : false;
 				},
@@ -1726,31 +1927,61 @@ export const CardText = Node.create({
 });
 
 // ============================================================
-// Free layout — <div class="rc-free-item" data-d="x y w r z" data-t data-m>
+// Free layout — <div class="rc-free-item" data-d="x y w r z [h]" data-t data-m>
 // ============================================================
 
-/** A placed box: x/y/width in % of the section, rotation °, stacking z. */
-export type FreeBox = { x: number; y: number; w: number; r: number; z: number };
+/**
+ * A placed box: x/y/width in % of the section, rotation °, stacking z, and an optional minimum
+ * height `h` in % of the section's height (0 = automatic: as tall as the content).
+ */
+export type FreeBox = {
+	x: number;
+	y: number;
+	w: number;
+	r: number;
+	z: number;
+	h: number;
+};
 
-export const FREE_BOX_DEFAULT: FreeBox = { x: 0, y: 0, w: 50, r: 0, z: 1 };
+export const FREE_BOX_DEFAULT: FreeBox = {
+	x: 0,
+	y: 0,
+	w: 50,
+	r: 0,
+	z: 1,
+	h: 0,
+};
 const BOX_RE = /^-?\d{1,3}(?:\.\d{1,2})?$/;
 
+/**
+ * "x y w r z" (the original five numbers) or "x y w r z h". An automatic height is never written
+ * out, so every box saved before heights existed keeps its exact stored form.
+ */
 export function parseFreeBox(raw: unknown): FreeBox | null {
 	if (typeof raw !== "string") return null;
 	const t = raw.trim().split(/\s+/);
-	if (t.length !== 5 || !t.every((v) => BOX_RE.test(v))) return null;
-	const [x, y, w, r, z] = t.map(Number);
+	if ((t.length !== 5 && t.length !== 6) || !t.every((v) => BOX_RE.test(v)))
+		return null;
+	const [x, y, w, r, z, h = 0] = t.map(Number);
 	return {
 		x: Math.min(150, Math.max(-50, x)),
 		y: Math.min(400, Math.max(-50, y)),
 		w: Math.min(100, Math.max(5, w)),
 		r: Math.min(180, Math.max(-180, r)),
 		z: Math.min(50, Math.max(0, Math.round(z))),
+		h: h <= 0 ? 0 : Math.min(400, Math.max(3, h)),
 	};
 }
 
+/** Two decimals at most — the only form `parseFreeBox` (and both sanitizers) accept. */
+const round2 = (n: number) =>
+	Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+
 export function freeBoxToString(b: FreeBox): string {
-	return `${num(b.x)} ${num(b.y)} ${num(b.w)} ${num(b.r)} ${num(b.z)}`;
+	const five = `${num(round2(b.x))} ${num(round2(b.y))} ${num(round2(b.w))} ${num(round2(b.r))} ${num(round2(b.z))}`;
+	// Same limits as parseFreeBox: automatic (0) is left out; anything else is 3–400.
+	const h = b.h > 0 ? Math.min(400, Math.max(3, round2(b.h))) : 0;
+	return h > 0 ? `${five} ${num(h)}` : five;
 }
 
 export type FreeItemAttrs = {
@@ -1810,7 +2041,8 @@ export function normalizeFreeItemAttrs(
 }
 
 function freeBoxStyle(prefix: string, b: FreeBox): string {
-	return `--${prefix}x: ${num(b.x)}%; --${prefix}y: ${num(b.y)}%; --${prefix}w: ${num(b.w)}%; --${prefix}r: ${num(b.r)}deg; --${prefix}z: ${num(b.z)};`;
+	const base = `--${prefix}x: ${num(b.x)}%; --${prefix}y: ${num(b.y)}%; --${prefix}w: ${num(b.w)}%; --${prefix}r: ${num(b.r)}deg; --${prefix}z: ${num(b.z)};`;
+	return b.h > 0 ? `${base} --${prefix}h: ${num(b.h)}%;` : base;
 }
 
 export function freeItemAttrs(a: FreeItemAttrs): Record<string, string> {
@@ -1914,6 +2146,8 @@ export const TEXT_BOX_STYLES = [
 	"success",
 	"warning",
 	"tip",
+	"outline",
+	"plain",
 ] as const;
 export type TextBoxStyle = (typeof TEXT_BOX_STYLES)[number];
 
@@ -3710,8 +3944,19 @@ export const TOC_LEVELS = [
 	[3, 3],
 ] as const;
 
-export type AboutTocAttrs = { from: number; to: number; title: string };
-export const DEFAULT_ABOUT_TOC: AboutTocAttrs = { from: 2, to: 3, title: "" };
+export type AboutTocAttrs = {
+	from: number;
+	to: number;
+	title: string;
+	/** Stays in view beside the text on desktop and marks the section being read (§16.6). */
+	sticky: boolean;
+};
+export const DEFAULT_ABOUT_TOC: AboutTocAttrs = {
+	from: 2,
+	to: 3,
+	title: "",
+	sticky: false,
+};
 
 export function normalizeAboutToc(
 	raw: Partial<Record<string, unknown>>,
@@ -3722,6 +3967,7 @@ export function normalizeAboutToc(
 		from: Math.min(from, to),
 		to: Math.max(from, to),
 		title: aboutText(raw.title, 120),
+		sticky: raw.sticky === true || raw.sticky === "true",
 	};
 }
 
@@ -3732,6 +3978,7 @@ export function aboutTocAttrs(a: AboutTocAttrs): Record<string, string> {
 		"data-to": String(a.to),
 	};
 	if (a.title) out["data-title"] = a.title;
+	if (a.sticky) out["data-sticky"] = "true";
 	return out;
 }
 
@@ -3761,6 +4008,7 @@ export const AboutToc = Node.create({
 						from: e.getAttribute("data-from"),
 						to: e.getAttribute("data-to"),
 						title: e.getAttribute("data-title"),
+						sticky: e.getAttribute("data-sticky"),
 					});
 				},
 			},
@@ -3787,10 +4035,14 @@ export const ABOUT_BLOCK_KINDS = [
 	"icon",
 	"shape",
 	"toc",
+	...EXTRA_BLOCK_KINDS,
 ] as const;
 export type AboutBlockKind = (typeof ABOUT_BLOCK_KINDS)[number];
 
 function aboutSkeleton(schema: Schema, kind: AboutBlockKind): PMNode | null {
+	if ((EXTRA_BLOCK_KINDS as readonly string[]).includes(kind)) {
+		return extraSkeleton(schema, kind as ExtraBlockKind);
+	}
 	const n = (name: string) => schema.nodes[name];
 	const p = () => n("paragraph")?.create() ?? null;
 	const para = p();
@@ -3854,6 +4106,8 @@ function aboutSkeleton(schema: Schema, kind: AboutBlockKind): PMNode | null {
 			return n("aboutShape")?.create() ?? null;
 		case "toc":
 			return n("aboutToc")?.create() ?? null;
+		default:
+			return null;
 	}
 }
 
@@ -3868,7 +4122,25 @@ export const AboutBlockInserts = Extension.create({
 				({ state, tr, dispatch }) => {
 					const node = aboutSkeleton(state.schema, kind);
 					if (!node) return false;
-					if (dispatch) tr.replaceSelectionWith(node);
+					if (dispatch) {
+						// A selected block (e.g. the contact block just inserted) is never
+						// replaced: the new one goes right after it.
+						if (state.selection instanceof NodeSelection) {
+							tr.insert(state.selection.to, node);
+						} else {
+							tr.replaceSelectionWith(node);
+						}
+						// A block with nothing to type into (map, icon, contact, QR…) is
+						// selected, so its settings toolbar opens right away.
+						if (node.isAtom) {
+							let at = -1;
+							tr.doc.descendants((n, pos) => {
+								if (at < 0 && n === node) at = pos;
+								return at < 0;
+							});
+							if (at >= 0) tr.setSelection(NodeSelection.create(tr.doc, at));
+						}
+					}
 					return true;
 				},
 		};
@@ -3968,6 +4240,7 @@ export function createRichPageExtensions(): AnyExtension[] {
 		AboutIcon,
 		AboutShape,
 		AboutToc,
+		...EXTRA_EXTENSIONS,
 		AboutBlockInserts,
 	];
 }

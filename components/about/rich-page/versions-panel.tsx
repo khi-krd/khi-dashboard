@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import {
   ArrowPathIcon,
   ClockIcon,
@@ -15,15 +15,20 @@ import {
   type RichLang,
 } from "@/components/about/rich-page/frame"
 import { formatServerTime } from "@/components/about/rich-page/server-time"
+import { formatUiDigits as formatCkbDigits } from "@/components/about/rich-page/ui-lang"
+import { markDiff } from "@/lib/rich-page-diff"
 import { Button } from "@/components/ui/button"
 import {
   useAboutRichVersion,
   useAboutRichVersions,
   useRestoreAboutRichVersion,
 } from "@/hooks/useAbout"
+import type { TextStyles } from "@/lib/rich-page/formats"
 import { toastApiError } from "@/lib/toast"
 import { cn } from "@/lib/utils"
 import type { AboutRichDraft, AboutRichVersionKind } from "@/types/about"
+import { UI_DIR } from "@/components/about/rich-page/ui-lang"
+import { usePanelDismiss } from "@/components/about/rich-page/panel-dismiss"
 
 const S = NS.richPage.versions
 
@@ -61,6 +66,7 @@ export function VersionsPanel({
   aboutId,
   lang,
   currentHtml,
+  currentStyles,
   beforeRestore,
   onClose,
   onRestored,
@@ -68,6 +74,7 @@ export function VersionsPanel({
   aboutId: number
   lang: RichLang
   currentHtml: string
+  currentStyles?: TextStyles | null
   /** Saves pending edits first so the replaced draft is in the history; false = stop. */
   beforeRestore: () => Promise<boolean>
   onClose: () => void
@@ -84,6 +91,11 @@ export function VersionsPanel({
     (lang === "ckb"
       ? selected.data?.richBodyCkb
       : selected.data?.richBodyKmr) ?? ""
+  // Compare mode: the changes since the selected version, marked on both sides.
+  const diff = useMemo(
+    () => (compare && selected.data ? markDiff(selectedBody, currentHtml) : null),
+    [compare, selected.data, selectedBody, currentHtml],
+  )
 
   const restore = async () => {
     if (!selectedId || !window.confirm(S.restoreConfirm)) return
@@ -100,10 +112,14 @@ export function VersionsPanel({
     })
   }
 
+  // Esc, or a click on the page, closes it — except while comparing, when the page is being read beside it.
+  const panelRef = usePanelDismiss<HTMLDivElement>(onClose, { outside: !compare })
+
   return (
     <div
+      ref={panelRef}
       className="bg-background fixed inset-y-0 end-0 z-[60] flex w-full max-w-md flex-col border-s shadow-xl"
-      dir="rtl"
+      dir={UI_DIR}
       role="dialog"
       aria-modal="true"
       aria-label={S.title}
@@ -189,6 +205,20 @@ export function VersionsPanel({
                 />
                 {S.compare}
               </label>
+              {compare && diff ? (
+                <p className="text-muted-foreground flex items-center gap-2 text-[11px]" aria-live="polite">
+                  {diff.added + diff.removed + diff.changed === 0 ? (
+                    S.diffSame
+                  ) : (
+                    <>
+                      <span className="rc-diff-chip" data-rc-diff="added">{S.diffAdded}</span>
+                      <span className="rc-diff-chip" data-rc-diff="removed">{S.diffRemoved}</span>
+                      <span className="rc-diff-chip" data-rc-diff="changed">{S.diffChanged}</span>
+                      {S.diffSummary(formatCkbDigits(diff.added), formatCkbDigits(diff.removed), formatCkbDigits(diff.changed))}
+                    </>
+                  )}
+                </p>
+              ) : null}
               <Button
                 type="button"
                 size="sm"
@@ -212,9 +242,10 @@ export function VersionsPanel({
                     {S.current}
                   </p>
                   <RichPagePreview
-                    html={currentHtml}
+                    html={diff?.next ?? currentHtml}
                     lang={lang}
                     device="desktop"
+                    textStyles={currentStyles}
                   />
                 </div>
               ) : null}
@@ -227,9 +258,10 @@ export function VersionsPanel({
                 {selected.data ? (
                   <div dir={LANG_DIR[lang]} lang={lang}>
                     <RichPagePreview
-                      html={selectedBody}
+                      html={diff?.old ?? selectedBody}
                       lang={lang}
                       device="desktop"
+                      textStyles={selected.data.settings}
                     />
                   </div>
                 ) : (

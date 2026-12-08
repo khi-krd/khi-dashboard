@@ -4,23 +4,27 @@ import {
   Vazirmatn,
 } from "next/font/google"
 
+// Every Google font here uses `weight: "variable"` (one variable file, every weight) instead of a list of static
+// weights: Google now answers a static-weight request with "kit" font URLs that Next's Turbopack production
+// build cannot read ("next/font/google queries have exactly one entry"). First Vazirmatn failed, then Noto Sans
+// Arabic — so all of them. The typefaces and the weights used are unchanged.
 export const notoNaskhArabic = NotoNaskhArabic({
   subsets: ["arabic"],
-  weight: ["400", "500", "600"],
+  weight: "variable",
   display: "swap",
   variable: "--font-naskh",
 })
 
 export const vazirmatn = Vazirmatn({
   subsets: ["arabic"],
-  weight: ["400", "500", "600"],
+  weight: "variable",
   display: "swap",
   variable: "--font-vazir",
 })
 
 export const notoSansArabic = NotoSansArabic({
   subsets: ["arabic"],
-  weight: ["400", "500"],
+  weight: "variable",
   display: "swap",
   variable: "--font-noto-arabic",
 })
@@ -33,7 +37,7 @@ export const notoSansArabic = NotoSansArabic({
  */
 export const rcVazirmatn = Vazirmatn({
   subsets: ["arabic", "latin"],
-  weight: ["400", "500", "600", "700"],
+  weight: "variable",
   display: "swap",
   variable: "--font-rc-vazirmatn",
 })

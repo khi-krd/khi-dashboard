@@ -1,9 +1,12 @@
 import { parseFeaturedFields } from "@/lib/featured-fields"
+import { normalizeTextStyles } from "@/lib/rich-page/formats"
 import type {
   AboutContentDto,
   AboutDto,
   AboutPartnerDto,
   AboutPage,
+  AboutEditLock,
+  AboutPreviewLink,
   AboutRichDraft,
   AboutStatDto,
   AboutTeamMemberDto,
@@ -57,6 +60,7 @@ export function normalizeAboutRichDraft(raw: unknown): AboutRichDraft {
   return {
     richBodyCkb: coerceStr(o.richBodyCkb) ?? "",
     richBodyKmr: coerceStr(o.richBodyKmr) ?? "",
+    settings: normalizeTextStyles(o.settings ?? null),
     revision: coerceNum(o.revision) ?? 0,
     updatedAt: coerceStr(o.updatedAt),
     updatedBy: coerceStr(o.updatedBy),
@@ -65,6 +69,30 @@ export function normalizeAboutRichDraft(raw: unknown): AboutRichDraft {
     publishedBy: coerceStr(o.publishedBy),
     unpublishedChanges: coerceBool(o.unpublishedChanges, false),
     versionId: coerceNum(o.versionId),
+    scheduledAt: coerceStr(o.scheduledAt),
+    scheduledBy: coerceStr(o.scheduledBy),
+    previewActive: coerceBool(o.previewActive, false),
+    previewExpiresAt: coerceStr(o.previewExpiresAt),
+    previewBy: coerceStr(o.previewBy),
+  }
+}
+
+export function normalizeAboutEditLock(raw: unknown): AboutEditLock {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
+  return {
+    held: coerceBool(o.held, false),
+    mine: coerceBool(o.mine, false),
+    holder: coerceStr(o.holder),
+    since: coerceStr(o.since),
+  }
+}
+
+export function normalizeAboutPreviewLink(raw: unknown): AboutPreviewLink {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
+  return {
+    token: coerceStr(o.token) ?? "",
+    expiresAt: coerceStr(o.expiresAt) ?? "",
+    createdBy: coerceStr(o.createdBy),
   }
 }
 

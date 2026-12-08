@@ -10,7 +10,10 @@
  *    <b id="docs-internal-guid-…" style="font-weight:normal"> wrapper.
  *  - Word: lists are <p class="MsoListParagraph…" style="mso-list:…"> with a
  *    hand-drawn bullet / number span; they become real <ul>/<ol>.
- *  - Headings: h1 → h2 (the hero title is the page's only h1), h4–h6 → h3.
+ *  - Headings: h2–h6 keep their level; h1 → h2 (the page title is already the
+ *    h1 — the designer still lets the admin pick H1 on purpose, with a warning).
+ *  - Tables keep merged cells (colspan / rowspan); paragraphs and cells keep
+ *    their alignment.
  *  - Images in pasted HTML are dropped (they point at the clipboard or another
  *    site); pasted image FILES are uploaded by the editor instead.
  */
@@ -56,14 +59,27 @@ export function cleanPastedHtml(html: string): string {
   }
 
   for (const el of Array.from(body.querySelectorAll("h1"))) rename(el, "h2")
-  for (const el of Array.from(body.querySelectorAll("h4, h5, h6"))) rename(el, "h3")
 
-  // Every attribute goes except a link's href.
+  // Every attribute goes except a link's href, merged-cell spans and alignment.
   for (const el of Array.from(body.querySelectorAll("*"))) {
-    for (const attr of Array.from(el.attributes)) {
-      if (el.tagName === "A" && attr.name === "href") continue
-      el.removeAttribute(attr.name)
+    const keep: Record<string, string> = {}
+    const tag = el.tagName
+    if (tag === "A" && el.getAttribute("href")) keep.href = el.getAttribute("href")!
+    if (tag === "TD" || tag === "TH") {
+      for (const name of ["colspan", "rowspan"]) {
+        const n = el.getAttribute(name)
+        if (n && /^\d{1,2}$/.test(n) && n !== "1") keep[name] = n
+      }
     }
+    if (/^(P|H[1-6]|TD|TH)$/.test(tag)) {
+      const align = /text-align\s*:\s*(left|right|center|justify|start|end)/i.exec(el.getAttribute("style") ?? "")?.[1] ??
+        el.getAttribute("align")
+      if (align && /^(left|right|center|justify|start|end)$/i.test(align)) {
+        keep.style = `text-align: ${align.toLowerCase()}`
+      }
+    }
+    for (const attr of Array.from(el.attributes)) el.removeAttribute(attr.name)
+    for (const [name, value] of Object.entries(keep)) el.setAttribute(name, value)
   }
   // Layout-only wrappers.
   for (const el of Array.from(body.querySelectorAll("span, font, div, section, article, center"))) {

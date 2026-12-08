@@ -5,6 +5,7 @@ import type { Editor } from "@tiptap/react"
 import { NodeSelection } from "@tiptap/pm/state"
 
 import { NS } from "@/components/about/about-strings"
+import { beginFloatDrag, floatImage } from "@/components/about/rich-page/float"
 import {
   acceptsImage,
   moveImage,
@@ -171,6 +172,15 @@ export function ImageOverlay({ editor }: { editor: Editor }) {
     window.addEventListener("pointerup", up, { once: true })
   }
 
+  // ── Float anywhere (Word's "fixed position on page") ──────────────────────
+  const startFloat = (e: React.PointerEvent<HTMLElement>) => {
+    const pos = Number(e.currentTarget.dataset.pos)
+    if (e.button > 0 || Number.isNaN(pos)) return
+    e.preventDefault()
+    e.stopPropagation()
+    beginFloatDrag(view, floatImage(view, pos), e)
+  }
+
   // ── Move ──────────────────────────────────────────────────────────────────
   const startMove = (e: React.PointerEvent<HTMLElement>) => {
     const pos = Number(e.currentTarget.dataset.pos)
@@ -178,6 +188,11 @@ export function ImageOverlay({ editor }: { editor: Editor }) {
     const dom = view.nodeDOM(pos) as HTMLElement | null
     const img = dom?.querySelector("img")
     if (!node || !dom || !img || e.button > 0) return
+    // Alt + drag on a picture in the text: lift it out and carry it anywhere on the page.
+    if (e.altKey && !FREE_LAYOUTS.includes(normalizeImageAttrs(node.attrs).layout)) {
+      startFloat(e)
+      return
+    }
     e.preventDefault()
     e.stopPropagation()
     if (!(view.state.selection instanceof NodeSelection) || view.state.selection.from !== pos) {
@@ -342,6 +357,20 @@ export function ImageOverlay({ editor }: { editor: Editor }) {
             data-pos={sel.pos}
             onPointerDown={startMove}
           />
+          {!free ? (
+            <button
+              type="button"
+              className="rc-sel-float"
+              title={NS.richPage.float.grip}
+              aria-label={NS.richPage.float.grip}
+              data-pos={sel.pos}
+              onPointerDown={startFloat}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 1.5v13M1.5 8h13M8 1.5 6 3.5M8 1.5l2 2M8 14.5l-2-2M8 14.5l2-2M1.5 8l2-2M1.5 8l2 2M14.5 8l-2-2M14.5 8l-2 2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </button>
+          ) : null}
           {(["nw", "ne", "sw", "se"] as const).map((corner) => (
             <span
               key={corner}

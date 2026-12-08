@@ -7,6 +7,8 @@
 /* About page designer: the stylesheet shared with the website (lib/rich-page,
    synced from khi-webiste) + editor-only chrome. */
 @import "../lib/rich-page/rich-page.css";
+/* One CSS mask per icon (callouts, icon blocks, icon bullets, step icons). */
+@import "../lib/rich-page/rich-page-icons.css";
 @import "../components/about/rich-page/rich-page-editor.css";
 
 @custom-variant dark (&:is(.dark *));

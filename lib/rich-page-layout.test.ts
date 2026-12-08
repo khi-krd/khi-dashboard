@@ -23,6 +23,7 @@ const hooks: RichPageEditorHooks = {
   uploadImage: async () => ({ src: "https://cdn.test/x.jpg" }),
   pickCardImage: () => {},
   pickMedia: () => {},
+  uploadFile: async () => "",
   openLinkDialog: () => {},
 }
 const site = createRichPageExtensions()

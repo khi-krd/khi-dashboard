@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { UI_DIR } from "@/components/about/rich-page/ui-lang"
 
 const S = NS.richPage.crop
 
@@ -128,7 +129,7 @@ function CropBody({
   }, [rect, src, onDone])
 
   return (
-      <DialogContent dir="rtl" className="sm:max-w-3xl">
+      <DialogContent dir={UI_DIR} className="sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{S.title}</DialogTitle>
         </DialogHeader>

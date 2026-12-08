@@ -14,6 +14,7 @@ const hooks: RichPageEditorHooks = {
   uploadImage: async () => ({ src: "https://cdn.test/x.jpg" }),
   pickCardImage: () => {},
   pickMedia: () => {},
+  uploadFile: async () => "",
   openLinkDialog: () => {},
 }
 /** The About designer's editor (node views, placeholder, paste, keys). */

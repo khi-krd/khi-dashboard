@@ -143,6 +143,7 @@
   cursor: grab;
   touch-action: none;
 }
+.rc-card-float { cursor: move; }
 .rc-card-handle svg {
   width: 0.9rem;
   height: 0.9rem;
@@ -212,6 +213,8 @@
   inset: 0;
   z-index: 20;
   pointer-events: none;
+  /* The page may be zoomed (50–200%); the overlays measure the screen, so they undo the zoom. */
+  zoom: calc(1 / var(--rc-zoom, 1));
 }
 .rc-sel-box {
   position: absolute;
@@ -381,6 +384,38 @@
   pointer-events: auto;
 }
 
+/* Every section says where it starts: "Section 3 · Text" at its top-start corner, always visible
+   (faint), counted by CSS so reordering never leaves a stale number. Never stored. */
+.rc-editor-frame .rc-doc {
+  counter-reset: rcsec;
+}
+.rc-editor-frame .rc-sec {
+  counter-increment: rcsec;
+}
+.rc-sec-tag {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  z-index: 29;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: rgb(37 99 235 / 0.1);
+  color: #2563eb;
+  font: 600 10px/1.5 system-ui, sans-serif;
+  white-space: nowrap;
+  opacity: 0.7;
+  pointer-events: none;
+  transition: opacity 0.15s;
+}
+.rc-sec-tag::before {
+  content: attr(data-word) " " counter(rcsec);
+}
+.rc-editor-frame .rc-sec:hover > .rc-sec-chrome > .rc-sec-tag,
+.rc-editor-frame .rc-sec:focus-within > .rc-sec-chrome > .rc-sec-tag {
+  opacity: 1;
+  background: rgb(37 99 235 / 0.16);
+}
+
 .rc-sec-label {
   padding-inline: 0.4rem;
   font-size: 11px;
@@ -494,6 +529,15 @@
   top: -0.6rem;
   height: 1.2rem;
 }
+/* The line between two sections — always drawn, so the page reads as a stack of sections. */
+.rc-sec-insert::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  border-top: 1px dashed rgb(37 99 235 / 0.35);
+  pointer-events: none;
+}
 .rc-sec-insert button {
   position: absolute;
   top: 0;
@@ -510,7 +554,8 @@
   font: 600 11px/1.5 system-ui, sans-serif;
   white-space: nowrap;
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.15);
-  opacity: 0;
+  /* Faint until the pointer comes near: the "+" is always there to find. */
+  opacity: 0.55;
   transition: opacity 0.15s;
   cursor: pointer;
 }
@@ -597,6 +642,26 @@
   font: 600 10px/1.6 system-ui, sans-serif;
   white-space: nowrap;
 }
+.rc-sel-float {
+  position: absolute;
+  /* Inside the picture's top corner: the image toolbar floats above it and would cover a grip placed outside. */
+  inset-block-start: 0.4rem;
+  inset-inline-start: 0.4rem;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 999px;
+  background: #fff;
+  color: #1a1813;
+  border: 1px solid rgb(0 0 0 / 0.2);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
+  cursor: move;
+  pointer-events: auto;
+  touch-action: none;
+}
+.rc-sel-float svg { width: 1rem; height: 1rem; }
 .rc-spacer-handle {
   position: absolute;
   bottom: -5px;
@@ -647,6 +712,50 @@
   color: #1a1813;
   font-family: system-ui, sans-serif;
   font-size: 12px;
+}
+.rc-sec-presets-title {
+  margin-bottom: 0.3rem;
+  font-size: 11px;
+  font-weight: 600;
+  color: #555;
+}
+.rc-sec-presets {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.3rem;
+  margin-bottom: 0.6rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid #ece8e0;
+}
+.rc-sec-preset {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.25rem 0.4rem;
+  border: 1px solid #d6d3cc;
+  border-radius: 0.375rem;
+  background: white;
+  color: #1a1813;
+  font: inherit;
+  font-size: 11px;
+  text-align: start;
+  cursor: pointer;
+}
+.rc-sec-preset > i {
+  flex: none;
+  width: 1.1rem;
+  height: 0.8rem;
+  border: 1px solid rgb(0 0 0 / 0.12);
+  border-radius: 0.2rem;
+}
+.rc-sec-preset:hover {
+  border-color: #2563eb;
+}
+.rc-sec-preset[aria-checked="true"] {
+  border-color: #2563eb;
+  background: rgb(37 99 235 / 0.08);
+  color: #2563eb;
 }
 .rc-sec-settings-grid {
   display: grid;
@@ -888,7 +997,9 @@
 .rc-editor-frame .rc-sec[data-kind="free"] > .rc-sec-body {
   outline: 1px dashed rgb(0 0 0 / 0.1);
   outline-offset: -1px;
-  /* Faint grid so drag targets are visible; never saved, editor only. */
+}
+/* Faint grid so drag targets are visible; never saved, editor only (the toolbar's grid button). */
+.rc-editor-frame[data-grid="on"] .rc-sec[data-kind="free"] > .rc-sec-body {
   background-image:
     linear-gradient(to right, rgb(0 0 0 / 0.05) 1px, transparent 1px),
     linear-gradient(to bottom, rgb(0 0 0 / 0.05) 1px, transparent 1px);
@@ -910,13 +1021,83 @@
   pointer-events: none;
   white-space: nowrap;
 }
+/* Editor-only hints (never saved, never on the website): a light blue dashed line shows where a
+   floating item is while the pointer is over it or the caret is in it — never a black frame. */
 .rc-editor-frame .rc-free-item {
-  outline: 1px solid transparent;
+  outline: 1px dashed transparent;
+  outline-offset: 2px;
 }
-.rc-editor-frame .rc-free-item:hover { outline-color: rgb(0 0 0 / 0.25); }
+.rc-editor-frame .rc-free-item:hover { outline-color: color-mix(in oklch, #2563eb 45%, transparent); }
+/* A text box that is still empty stays findable. */
+.rc-editor-frame .rc-free-item:has(.rc-tbox .is-empty) { outline-color: color-mix(in oklch, #2563eb 28%, transparent); }
+/* A 10px grab ring around the box: drag it from any edge (the interior stays for typing). */
+.rc-editor-frame .rc-free-item:not(.rc-free-locked)::before {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  z-index: 2;
+  cursor: move;
+  clip-path: polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, 10px 10px, 10px calc(100% - 10px), calc(100% - 10px) calc(100% - 10px), calc(100% - 10px) 10px, 10px 10px);
+}
+.rc-editor-frame .rc-free-item.rc-free-dragging { outline-style: solid; outline-color: #2563eb; opacity: 0.92; cursor: grabbing; }
+.rc-editor-frame .rc-free-item.rc-free-dragging * { user-select: none; }
 .rc-editor-frame .rc-free-item:focus-within,
-.rc-editor-frame .rc-free-item.ProseMirror-selectednode { outline-color: var(--color-primary, #0f766e); }
+.rc-editor-frame .rc-free-item.rc-free-active,
+.rc-editor-frame .rc-free-item.ProseMirror-selectednode { outline-style: solid; outline-color: color-mix(in oklch, #2563eb 70%, transparent); }
 .rc-free-item-body { min-height: 1.5rem; }
+
+/* ---- Eight resize handles (edges and corners), like Word ----------------- */
+.rc-free-handle {
+  position: absolute;
+  z-index: 4;
+  display: none;
+  box-sizing: border-box;
+  background: #fff;
+  border: 1.5px solid #2563eb;
+  border-radius: 3px;
+  touch-action: none;
+}
+.rc-editor-frame .rc-free-item:not(.rc-free-locked):hover > .rc-free-handle,
+.rc-editor-frame .rc-free-item.rc-free-active:not(.rc-free-locked) > .rc-free-handle,
+.rc-editor-frame .rc-free-item.rc-free-resizing > .rc-free-handle { display: block; }
+.rc-editor-frame .rc-free-item.rc-free-dragging > .rc-free-handle { display: none; }
+.rc-free-handle:hover { background: #2563eb; }
+/* Corners */
+.rc-free-h-nw, .rc-free-h-ne, .rc-free-h-sw, .rc-free-h-se { width: 11px; height: 11px; }
+.rc-free-h-nw { top: -6px; left: -6px; cursor: nwse-resize; }
+.rc-free-h-se { bottom: -6px; right: -6px; cursor: nwse-resize; }
+.rc-free-h-ne { top: -6px; right: -6px; cursor: nesw-resize; }
+.rc-free-h-sw { bottom: -6px; left: -6px; cursor: nesw-resize; }
+/* Edges: a short bar in the middle of each side */
+.rc-free-h-n, .rc-free-h-s { left: 50%; width: 30px; height: 9px; margin-left: -15px; cursor: ns-resize; }
+.rc-free-h-n { top: -5px; }
+.rc-free-h-s { bottom: -5px; }
+.rc-free-h-e, .rc-free-h-w { top: 50%; width: 9px; height: 30px; margin-top: -15px; cursor: ew-resize; }
+.rc-free-h-e { right: -5px; }
+.rc-free-h-w { left: -5px; }
+/* A picture or a video keeps its proportions: only the width handles are offered. */
+.rc-free-item[data-rc-wonly] > .rc-free-h-n,
+.rc-free-item[data-rc-wonly] > .rc-free-h-s { display: none !important; }
+/* A floating card or picture is carried from anywhere on its face until it is selected (then a click
+   puts the caret in its text), like an object in a design tool. */
+.rc-editor-frame .rc-free-item[data-rc-grab]:not(.rc-free-locked):not(.ProseMirror-selectednode) > .rc-free-item-body { cursor: move; }
+.rc-editor-frame .rc-free-item[data-rc-grab]:not(.rc-free-locked):not(.ProseMirror-selectednode) > .rc-free-item-body * { cursor: move; }
+/* The size while resizing */
+.rc-free-size {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  z-index: 6;
+  margin-top: 12px;
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #1e293b;
+  color: #fff;
+  font: 600 11px/1.3 system-ui, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .rc-free-chrome {
   position: absolute;
   inset-block-start: -0.75rem;
@@ -926,12 +1107,14 @@
   z-index: 3;
 }
 .rc-editor-frame .rc-free-item:hover .rc-free-chrome,
+.rc-editor-frame .rc-free-item.rc-free-active .rc-free-chrome,
 .rc-editor-frame .rc-free-item:focus-within .rc-free-chrome { display: flex; }
+.rc-editor-frame .rc-free-item.rc-free-resizing .rc-free-chrome { display: none; }
 .rc-free-chrome button {
   display: grid;
   place-items: center;
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.5rem;
+  height: 1.5rem;
   border-radius: 4px;
   background: var(--color-popover, #fff);
   border: 1px solid rgb(0 0 0 / 0.15);
@@ -939,7 +1122,7 @@
   font-size: 0.65rem;
   line-height: 1;
 }
-.rc-free-chrome svg { width: 0.75rem; height: 0.75rem; }
+.rc-free-chrome svg { width: 0.9rem; height: 0.9rem; }
 .rc-free-move { cursor: move !important; }
 .rc-free-resize { cursor: nwse-resize !important; }
 .rc-free-resize::before { content: "◢"; }
@@ -1009,3 +1192,273 @@
 }
 .rc-shape { cursor: default; }
 .rc-icon { cursor: default; }
+
+/* ---- Text tools (spec §4.6): find highlights and the armed format painter -- */
+.rc-doc .rc-find-hit {
+  background: color-mix(in oklab, #f59e0b 38%, transparent);
+  border-radius: 2px;
+}
+.rc-doc .rc-find-hit.rc-find-active {
+  background: #f59e0b;
+  color: #111;
+  outline: 2px solid #b45309;
+}
+.rc-doc[data-painter="armed"] {
+  cursor: copy;
+}
+
+/* Format dropdown previews: the real design, without the page's block margins. */
+.rc-fmt-flat .rc-doc > * {
+  margin: 0 !important;
+}
+.rc-fmt-flat .rc-doc {
+  padding: 0.125rem 0;
+}
+
+/* ---- "Show outlines of all blocks" (spec §13) and hover names ---------- */
+.rc-doc .rc-outlined {
+  outline: 1px dashed color-mix(in oklab, #2f5bb7 60%, transparent);
+  outline-offset: -1px;
+}
+.rc-doc .rc-outlined:not(.rc-free-item) {
+  position: relative;
+}
+.rc-doc .rc-outlined:hover {
+  outline-color: #2f5bb7;
+}
+.rc-doc .rc-outlined:hover::before {
+  content: attr(data-rc-name);
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  z-index: 20;
+  padding: 1px 6px;
+  border-radius: 0 0 4px 0;
+  background: #2f5bb7;
+  color: #fff;
+  font: 600 10px/1.5 system-ui, sans-serif;
+  letter-spacing: 0;
+  text-transform: none;
+  pointer-events: none;
+}
+.rc-doc table.rc-outlined:hover::before {
+  display: none;
+}
+
+
+/* ---- Private notes (editor only; never serialized as styling, and the
+   attribute itself is removed before the public page) --------------------- */
+.rc-editor-frame [data-note] {
+  position: relative;
+  box-shadow: inset 3px 0 0 0 rgb(245 158 11 / 0.75);
+}
+.rc-editor-frame [data-note]:hover::after {
+  content: "📝 " attr(data-note);
+  position: absolute;
+  inset-inline-end: 0;
+  top: 0;
+  transform: translateY(-100%);
+  z-index: 25;
+  max-width: min(32rem, 90%);
+  padding: 0.35rem 0.6rem;
+  border-radius: 0.5rem;
+  background: rgb(254 243 199);
+  color: rgb(69 26 3);
+  border: 1px solid rgb(245 158 11 / 0.6);
+  font: 500 0.75rem/1.4 system-ui, sans-serif;
+  white-space: normal;
+  pointer-events: none;
+}
+
+
+/* ---- Extra blocks while editing: no 3D flip, both faces visible and labelled ---- */
+.rc-editor-frame .rc-flip { display: block; perspective: none; }
+.rc-editor-frame .rc-flip-front,
+.rc-editor-frame .rc-flip-back {
+  transform: none !important;
+  backface-visibility: visible;
+  -webkit-backface-visibility: visible;
+  position: relative;
+  opacity: 1 !important;
+}
+.rc-editor-frame .rc-flip-back { margin-block-start: 0.5rem; }
+.rc-editor-frame .rc-flip-front::before,
+.rc-editor-frame .rc-flip-back::before {
+  position: absolute;
+  inset-block-start: 0.25rem;
+  inset-inline-end: 0.6rem;
+  font: 600 0.65rem/1 system-ui, sans-serif;
+  opacity: 0.55;
+}
+.rc-editor-frame .rc-flip-front::before { content: "پێشەوە"; }
+.rc-editor-frame .rc-flip-back::before { content: "دواوە"; }
+/* Tabs show every panel, each under its title. */
+.rc-editor-frame .rc-tab { padding-block: 0.4rem; }
+
+
+/* ---- Contact / QR while editing: an empty block shows a dashed hint, never saved ---- */
+.rc-editor-frame .rc-contact:empty,
+.rc-editor-frame .rc-qr:empty,
+.rc-editor-frame .rc-ba:empty,
+.rc-editor-frame .rc-audio:empty,
+.rc-editor-frame .rc-pdf:empty {
+  display: grid;
+  place-items: center;
+  min-block-size: 4rem;
+  border: 1px dashed var(--rc-border-strong, rgb(0 0 0 / 0.3));
+  border-radius: 0.75rem;
+  color: var(--rc-muted, rgb(0 0 0 / 0.55));
+  font: 500 0.8rem/1.4 system-ui, sans-serif;
+}
+.rc-editor-frame .rc-contact:empty::before,
+.rc-editor-frame .rc-qr:empty::before,
+.rc-editor-frame .rc-ba:empty::before,
+.rc-editor-frame .rc-audio:empty::before,
+.rc-editor-frame .rc-pdf:empty::before { content: attr(data-rc-empty); }
+.rc-editor-frame .rc-contact.ProseMirror-selectednode,
+.rc-editor-frame .rc-qr.ProseMirror-selectednode,
+.rc-editor-frame .rc-ba.ProseMirror-selectednode,
+.rc-editor-frame .rc-audio.ProseMirror-selectednode,
+.rc-editor-frame .rc-pdf.ProseMirror-selectednode { outline: 2px solid var(--rc-primary, #19563a); outline-offset: 2px; }
+
+/* While editing: clicks must reach the editor (select the block), not the slider; no PDF frame. */
+.rc-editor-frame .rc-ba-range { pointer-events: none; }
+.rc-editor-frame .rc-pdf-frame { display: none; }
+
+
+/* ---- Version compare: what changed between two versions (§16.8) ---------------- */
+[data-rc-diff="added"] { background-color: rgb(34 197 94 / 0.14) !important; outline: 2px solid rgb(34 197 94 / 0.75); outline-offset: 3px; }
+[data-rc-diff="removed"] { background-color: rgb(239 68 68 / 0.14) !important; outline: 2px solid rgb(239 68 68 / 0.75); outline-offset: 3px; }
+[data-rc-diff="changed"] { background-color: rgb(245 158 11 / 0.16) !important; outline: 2px solid rgb(245 158 11 / 0.75); outline-offset: 3px; }
+/* A section that only contains changed blocks is outlined lightly; its blocks carry the colour. */
+section.rc-sec[data-rc-diff="changed"] { background-color: transparent !important; outline-style: dashed; outline-offset: -3px; }
+.rc-diff-chip { display: inline-block; padding: 0 0.45rem; border-radius: 999px; font-size: 10px; font-weight: 600; outline: none !important; }
+.rc-diff-chip[data-rc-diff="added"] { color: rgb(21 128 61); }
+.rc-diff-chip[data-rc-diff="removed"] { color: rgb(185 28 28); }
+.rc-diff-chip[data-rc-diff="changed"] { color: rgb(180 83 9); }
+
+
+/* ---- Footnotes while editing: numbered by CSS (restarts in each section); the note shows on hover ---- */
+.rc-editor-frame .rc-sec { counter-reset: rcfn; }
+.rc-editor-frame sup.rc-fn {
+  counter-increment: rcfn;
+  position: relative;
+  padding: 0 0.15em;
+  color: var(--rc-primary, #19563a);
+  font-size: 0.75em;
+  font-weight: 700;
+  line-height: 0;
+  cursor: pointer;
+}
+.rc-editor-frame sup.rc-fn::after { content: counter(rcfn); }
+.rc-editor-frame sup.rc-fn:not([data-fn])::after { content: counter(rcfn) "?"; color: rgb(185 28 28); }
+.rc-editor-frame sup.rc-fn[data-fn]:hover::before {
+  content: attr(data-fn);
+  position: absolute;
+  inset-block-end: 1.4em;
+  inset-inline-start: 0;
+  z-index: 25;
+  max-inline-size: 22rem;
+  inline-size: max-content;
+  padding: 0.3rem 0.55rem;
+  border-radius: 0.5rem;
+  background: rgb(254 243 199);
+  color: rgb(69 26 3);
+  border: 1px solid rgb(245 158 11 / 0.6);
+  font: 500 0.75rem/1.4 system-ui, sans-serif;
+  white-space: normal;
+  pointer-events: none;
+}
+.rc-editor-frame sup.rc-fn.ProseMirror-selectednode { outline: 2px solid var(--rc-primary, #19563a); border-radius: 0.2rem; }
+
+/* The contact form block shows its title and the fallback link while editing (the form itself runs on the site). */
+.rc-editor-frame .rc-cform { pointer-events: auto; }
+.rc-editor-frame .rc-cform.ProseMirror-selectednode { outline: 2px solid var(--rc-primary, #19563a); outline-offset: 2px; }
+.rc-editor-frame .rc-cform-slot a { pointer-events: none; }
+
+
+/* ---- Section background video field + editor badge ---- */
+.rc-sec-video { grid-column: 1 / -1; display: grid; gap: 0.25rem; }
+.rc-sec-video-row { display: flex; gap: 0.375rem; }
+.rc-sec-video-row input[type="text"] { flex: 1; min-width: 0; }
+.rc-sec-video small { opacity: 0.65; font-size: 10px; line-height: 1.3; }
+.rc-editor-frame .rc-sec[data-bg-video]::after {
+  content: "🎬 ڤیدیۆی پاشبنەما";
+  position: absolute;
+  inset-block-end: 0.4rem;
+  inset-inline-start: 0.6rem;
+  font: 600 10px/1 var(--font-sans, system-ui);
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  padding: 0.25rem 0.45rem;
+  border-radius: 999px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* ---- Snippets while editing: a chip that shows the current text (public page shows plain text) ---- */
+.rc-editor-frame .rc-snip {
+  background: rgb(56 189 248 / 0.16);
+  border-bottom: 2px dotted rgb(14 165 233);
+  border-radius: 0.25rem;
+  padding: 0 0.2em;
+  cursor: default;
+}
+.rc-editor-frame .rc-snip[data-rc-missing] { color: rgb(185 28 28); background: rgb(239 68 68 / 0.12); border-bottom-color: rgb(239 68 68); }
+.rc-editor-frame .rc-snip.ProseMirror-selectednode { outline: 2px solid var(--rc-primary, #19563a); }
+
+
+/* ---- Touch (tablets): bigger targets for the editor's own controls (spec §16.10) ---- */
+@media (pointer: coarse) {
+  [role="toolbar"] button,
+  [data-rc-toolbar] button,
+  [data-rc-toolbar] select,
+  [data-rc-toolbar] input[type="text"],
+  [data-rc-toolbar] input:not([type]) {
+    min-block-size: 2.5rem;
+  }
+  [role="toolbar"] button,
+  [data-rc-toolbar] button { min-inline-size: 2.5rem; }
+  [data-rc-ruler] [role="slider"] { inline-size: 2rem; }
+  [data-rc-ruler] [role="slider"] span { border-inline-width: 9px; border-block-start-width: 14px; }
+  [role="menuitem"] { min-block-size: 2.75rem; }
+  /* There is no hover on touch: the section's own bar stays visible on the section being edited. */
+  .rc-editor-frame .rc-sec:focus-within > .rc-sec-chrome > .rc-sec-bar { opacity: 1; pointer-events: auto; }
+  .rc-editor-frame .rc-free-item { touch-action: none; }
+}
+
+
+/* ---- Smart connecting while moving a floating item (screen-space lines, never saved) ---- */
+.rc-snap-guides { position: fixed; inset: 0; z-index: 70; pointer-events: none; }
+.rc-snap-line { position: absolute; background: #e11d8c; }
+.rc-snap-x { top: 0; bottom: 0; width: 1px; }
+.rc-snap-y { left: 0; right: 0; height: 1px; }
+.rc-snap-section, .rc-snap-column { background: #2563eb; }
+.rc-snap-section.rc-snap-y { height: 2px; }
+/* The section a dragged item will land in when dropped. */
+.rc-editor-frame .rc-sec.rc-sec-drop { outline: 2px dashed var(--color-primary, #0f766e); outline-offset: -2px; background-image: linear-gradient(rgb(15 118 110 / 0.06), rgb(15 118 110 / 0.06)); }
+
+/* ---- "Text box" placement mode: click or drag anywhere on the page ---- */
+.rc-placing .rc-stage, .rc-placing .rc-stage * { cursor: crosshair !important; }
+.rc-place-band { position: fixed; z-index: 75; pointer-events: none; border: 1.5px dashed var(--color-primary, #0f766e); background: rgb(15 118 110 / 0.08); border-radius: 2px; }
+
+
+/* ---- A picture with hotspots wears a small pin in the editor (the points themselves show in Preview). ---- */
+.rc-editor-frame .rc-img[data-hs]::after {
+  content: "📍";
+  position: absolute;
+  inset-block-end: 0.35rem;
+  inset-inline-end: 0.35rem;
+  padding: 0.1rem 0.3rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.92);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+  font-size: 0.75rem;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
+
+/* While a dialog of the designer is open, the editor's own floating toolbars must not float over it. */
+.rc-dialog-open [data-rc-toolbar] { display: none !important; }
+/* …and while an item is being carried or resized, they step out of its way. */

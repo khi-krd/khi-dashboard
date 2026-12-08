@@ -6,7 +6,9 @@ import { TableCellsIcon } from "@heroicons/react/24/outline"
 
 import { NS } from "@/components/about/about-strings"
 import { TableSizePicker } from "@/components/shared/tiptap-toolbar-rich"
+import { downloadText, stamp } from "@/components/about/rich-page/page-io"
 import { Button } from "@/components/ui/button"
+import { tableToCsv } from "@/lib/rich-page-export"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,6 +31,7 @@ import {
   type TableStyle,
   type TableVAlign,
 } from "@/lib/rich-page/schema"
+import { UI_DIR } from "@/components/about/rich-page/ui-lang"
 
 const S = NS.richPage.tables
 
@@ -94,6 +97,24 @@ function csvToHtml(text: string): string {
     )
     .join("")
   return `<table><tbody>${body}</tbody></table>`
+}
+
+/** The table around the cursor as a CSV download (text only; merged cells repeat nothing). */
+function exportCsv(editor: Editor) {
+  const { $from } = editor.state.selection
+  for (let d = $from.depth; d > 0; d--) {
+    const table = $from.node(d)
+    if (table.type.name !== "table") continue
+    const rows: string[][] = []
+    table.forEach((row) => {
+      const cells: string[] = []
+      row.forEach((cell) => cells.push(cell.textContent.trim()))
+      rows.push(cells)
+    })
+    // A BOM so Excel reads Kurdish (UTF-8) correctly.
+    downloadText(`table-${stamp()}.csv`, `\uFEFF${tableToCsv(rows)}`, "text/csv")
+    return
+  }
 }
 
 /** Index of the column the selection sits in (best effort for merged cells). */
@@ -175,13 +196,14 @@ export function RichTableMenu({ editor }: { editor: Editor }) {
         >
           <TableCellsIcon className="size-4" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent dir="rtl" align="start" className="w-60 max-h-[80vh] overflow-y-auto">
+        <DropdownMenuContent dir={UI_DIR} align="start" className="w-60 max-h-[80vh] overflow-y-auto">
           <TableSizePicker onPick={insert} />
           <DropdownMenuItem onClick={() => fileRef.current?.click()}>
             {S.csvImport}
           </DropdownMenuItem>
           {inTable ? (
             <>
+              <DropdownMenuItem onClick={() => exportCsv(editor)}>{NS.richPage.pageIo.csv}</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={run((c) => c.addRowBefore().run())}>{S.rowAbove}</DropdownMenuItem>
               <DropdownMenuItem onClick={run((c) => c.addRowAfter().run())}>{S.rowBelow}</DropdownMenuItem>

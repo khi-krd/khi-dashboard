@@ -1,13 +1,14 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useReducer, type ReactNode } from "react"
+import { useEffect, useReducer, useRef, useState, type ReactNode } from "react"
 import type { Editor } from "@tiptap/react"
-import { BubbleMenu } from "@tiptap/react/menus"
 import type { Node as PMNode } from "@tiptap/pm/model"
-import { NodeSelection, PluginKey, Selection, type EditorState } from "@tiptap/pm/state"
+import { NodeSelection, Selection, type EditorState } from "@tiptap/pm/state"
 import {
   ArrowPathIcon,
   ArrowsPointingOutIcon,
+  MapPinIcon,
+  ArrowUturnLeftIcon,
   ScissorsIcon,
   ArrowDownIcon,
   ArrowUpIcon,
@@ -16,10 +17,15 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
   DocumentDuplicateIcon,
+  EllipsisHorizontalIcon,
+  EyeIcon,
   EyeSlashIcon,
   LockClosedIcon,
   PhotoIcon,
+  LinkIcon,
+  PencilSquareIcon,
   PlusIcon,
+  Squares2X2Icon,
   TrashIcon,
 } from "@heroicons/react/24/outline"
 
@@ -43,6 +49,7 @@ import {
   RANGES,
   WRAP_LAYOUTS,
   type ImageLayout,
+  hotspotsOf,
 } from "@/lib/rich-page/schema"
 import {
   columnsContext,
@@ -61,7 +68,9 @@ import {
   freeBoxToString,
   GALLERY_COLS,
   ICON_SIZES,
+  IMAGE_FILTERS,
   IMAGE_HOVERS,
+  IMAGE_MASKS,
   normalizeAboutGallery,
   normalizeAboutIcon,
   normalizeAboutLogos,
@@ -81,18 +90,36 @@ import {
   type AnimKind,
   type ImageHover,
 } from "@/lib/rich-page/schema"
+import {
+  BENTO_COLS,
+  BENTO_LOOKS,
+  FLIP_COLS,
+  MARQUEE_SPEEDS,
+  normalizeBarValue,
+  normalizeBento,
+  normalizeBentoCell,
+  normalizeFlips,
+  normalizeMarquee,
+  normalizeTabs,
+  TAB_LOOKS,
+} from "@/lib/rich-page/extras"
+import { DAYS, normalizeHours, normalizeQr, QR_KINDS, QR_SIZES } from "@/lib/rich-page/extras-render"
 import { ICON_NAMES } from "@/lib/rich-page/icons"
 import {
   alignFreeItem,
   freeItemBox,
   freeItemContext,
   freeItemHasOwnBox,
+  itemHost,
   resetFreeItemDevice,
   type FreeDevice,
 } from "@/components/about/rich-page/free-items"
+import { floatCard, floatImage, unfloat } from "@/components/about/rich-page/float"
 import { cn } from "@/lib/utils"
+import { UI_DIR } from "@/components/about/rich-page/ui-lang"
 
 const S = NS.richPage
+const X = NS.richPage.blocks.extras
 
 const ANIM_LABEL: Record<AnimKind, string> = {
   none: S.anim.none,
@@ -120,7 +147,7 @@ const bubbleOptions = {
  * Floating bars stay inside the canvas: near its top they flip below the
  * block instead of covering the designer's header (language, devices, save).
  */
-function inCanvas(placement: "top" | "top-start") {
+export function inCanvas(placement: "top" | "top-start") {
   const stage = typeof document !== "undefined" ? document.querySelector<HTMLElement>(".rc-stage") : null
   if (!stage) return { ...bubbleOptions, placement }
   return {
@@ -130,26 +157,12 @@ function inCanvas(placement: "top" | "top-start") {
     shift: { boundary: stage, padding: 8 },
   }
 }
-const imageMenuKey = new PluginKey("richPageImage")
-const cardMenuKey = new PluginKey("richPageCards")
-const columnsMenuKey = new PluginKey("richPageColumns")
-
-/**
- * The menu positions itself before React has rendered the bar's contents
- * (it would measure an empty box), so ask it to re-measure once they exist.
- */
-function useRepositionMenu(editor: Editor, key: PluginKey, anchor: unknown) {
-  useLayoutEffect(() => {
-    if (anchor == null || editor.isDestroyed) return
-    editor.view.dispatch(editor.state.tr.setMeta(key, "updatePosition"))
-  }, [editor, key, anchor])
-}
-
-const appendToBody = () =>
+export const appendToBody = () =>
   (typeof document !== "undefined" ? document.body : null) as HTMLElement
 
-const barClass =
-  "border-border bg-popover text-popover-foreground flex max-w-[min(94vw,46rem)] flex-col gap-1.5 rounded-lg border p-1.5 shadow-lg"
+/** The tools of a block live in the docked tools row under the main toolbar (never over the page). */
+const barClass = "text-foreground relative flex max-w-full flex-col gap-1.5 py-1"
+
 const rowClass = "flex flex-wrap items-center gap-0.5"
 const inputClass =
   "border-input bg-background h-7 min-w-0 rounded-md border px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
@@ -315,41 +328,19 @@ function updateImage(editor: Editor, attrs: Record<string, unknown>) {
   editor.view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, sel.pos)))
 }
 
-export function ImageToolbar({
+export function ImageToolbarBody({
   editor,
   onReplace,
   onCrop,
+  onHotspots,
 }: {
   editor: Editor
   onReplace: () => void
   onCrop: (src: string) => void
-}) {
-  return (
-    <BubbleMenu
-      editor={editor}
-      pluginKey={imageMenuKey}
-      appendTo={appendToBody}
-      options={inCanvas("top")}
-      className="z-[70]"
-      shouldShow={({ editor: ed, state }) => ed.isEditable && !!selectedImage(state)}
-    >
-      <ImageToolbarBody editor={editor} onReplace={onReplace} onCrop={onCrop} />
-    </BubbleMenu>
-  )
-}
-
-function ImageToolbarBody({
-  editor,
-  onReplace,
-  onCrop,
-}: {
-  editor: Editor
-  onReplace: () => void
-  onCrop: (src: string) => void
+  onHotspots: (pos: number) => void
 }) {
   useEditorTick(editor)
   const sel = selectedImage(editor.state)
-  useRepositionMenu(editor, imageMenuKey, sel ? `${sel.pos}:${sel.node.attrs.layout}` : null)
   if (!sel) return null
   const a = normalizeImageAttrs(sel.node.attrs)
   const free = FREE_LAYOUTS.includes(a.layout)
@@ -358,7 +349,7 @@ function ImageToolbarBody({
   const altMissing = !a.decorative && !a.alt.trim()
 
   return (
-    <div className={barClass} dir="rtl" data-rc-toolbar="image">
+    <div className={barClass} dir={UI_DIR} data-rc-toolbar="image">
       <div className={rowClass} role="toolbar" aria-label={S.image.layout}>
         {(["inline", "wrap-left", "wrap-right", "block", "behind", "front"] as const).map((layout) => (
           <Btn
@@ -399,6 +390,18 @@ function ImageToolbarBody({
         </Btn>
         <Btn label={S.crop.title} onClick={() => a.src && onCrop(a.src)}>
           <ScissorsIcon className="size-4" />
+        </Btn>
+        {!free ? (
+          <Btn label={S.float.float} onClick={() => floatImage(editor.view, sel.pos)}>
+            <ArrowsPointingOutIcon className="size-4" />
+          </Btn>
+        ) : null}
+        <Btn
+          label={`${S.hotspots.open}${a.hs ? ` (${S.hotspots.count(hotspotsOf(a).length)})` : ""}`}
+          pressed={!!a.hs}
+          onClick={() => onHotspots(sel.pos)}
+        >
+          <MapPinIcon className="size-4" />
         </Btn>
         <Btn
           label={S.image.remove}
@@ -455,6 +458,54 @@ function ImageToolbarBody({
             ))}
           </select>
         </label>
+      </div>
+
+      <div className={cn(rowClass, "gap-x-2")} role="group" aria-label={S.image.filters}>
+        <label className="flex items-center gap-1 px-1 text-[11px]">
+          <span className="text-muted-foreground">{S.image.mask}</span>
+          <select
+            className={cn(inputClass, "pe-6")}
+            value={a.mask}
+            onChange={(e) => updateImage(editor, { mask: e.target.value })}
+          >
+            {IMAGE_MASKS.map((m) => (
+              <option key={m} value={m}>
+                {{ none: S.image.maskNone, circle: S.image.maskCircle, rounded: S.image.maskRounded, arch: S.image.maskArch, blob: S.image.maskBlob }[m]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {(
+          [
+            ["fb", S.image.brightness],
+            ["fc", S.image.contrast],
+            ["fs", S.image.saturation],
+            ["fg", S.image.grayscale],
+            ["fbl", S.image.blur],
+          ] as const
+        ).map(([key, label]) => (
+          <label key={key} className="flex items-center gap-1 text-[11px]">
+            <span className="text-muted-foreground">{label}</span>
+            <input
+              type="range"
+              min={IMAGE_FILTERS[key].min}
+              max={IMAGE_FILTERS[key].max}
+              step={key === "fbl" ? 1 : 5}
+              value={a[key]}
+              onChange={(e) => updateImage(editor, { [key]: Number(e.target.value) })}
+              className="w-16 accent-current"
+              aria-label={label}
+            />
+          </label>
+        ))}
+        <Btn
+          wide
+          label={S.image.resetFilters}
+          disabled={!(a.fb !== 100 || a.fc !== 100 || a.fs !== 100 || a.fg !== 0 || a.fbl !== 0)}
+          onClick={() => updateImage(editor, { fb: 100, fc: 100, fs: 100, fg: 0, fbl: 0 })}
+        >
+          {S.image.resetFilters}
+        </Btn>
       </div>
 
       <div className={cn(rowClass, "gap-1.5")}>
@@ -574,42 +625,20 @@ export function cardContext(state: EditorState): CardContext | null {
   return null
 }
 
-export function CardToolbar({
-  editor,
-  onPickImage,
-}: {
-  editor: Editor
-  onPickImage: (cardPos: number) => void
-}) {
-  return (
-    <BubbleMenu
-      editor={editor}
-      pluginKey={cardMenuKey}
-      appendTo={appendToBody}
-      options={inCanvas("top-start")}
-      className="z-[70]"
-      getReferencedVirtualElement={() => {
-        // Anchor to the card being edited (a whole group can be taller than
-        // the screen, which would push the bar out of view).
-        const ctx = cardContext(editor.state)
-        const pos = ctx ? (ctx.cardPos ?? ctx.groupPos) : null
-        const dom = pos != null ? (editor.view.nodeDOM(pos) as HTMLElement | null) : null
-        if (!dom) return null
-        return { getBoundingClientRect: () => dom.getBoundingClientRect(), getClientRects: () => dom.getClientRects() }
-      }}
-      shouldShow={({ editor: ed, state }) =>
-        ed.isEditable && !selectedImage(state) && !!cardContext(state)
-      }
-    >
-      <CardToolbarBody editor={editor} onPickImage={onPickImage} />
-    </BubbleMenu>
-  )
-}
+type CardPanel = "group" | "card" | "link" | null
+/** Which section of the card bar is open is remembered from one card to the next. */
+let lastCardPanel: CardPanel = null
 
-function CardToolbarBody({ editor, onPickImage }: { editor: Editor; onPickImage: (cardPos: number) => void }) {
+export function CardToolbarBody({ editor, onPickImage }: { editor: Editor; onPickImage: (cardPos: number) => void }) {
   useEditorTick(editor)
   const ctx = cardContext(editor.state)
-  useRepositionMenu(editor, cardMenuKey, ctx ? `${ctx.groupPos}:${ctx.cardPos}` : null)
+  const [panel, setPanelState] = useState<CardPanel>(lastCardPanel)
+  const setPanel = (p: CardPanel) => {
+    lastCardPanel = p
+    setPanelState(p)
+  }
+  const toggle = (p: Exclude<CardPanel, null>) => setPanel(panel === p ? null : p)
+  // The bar grows and shrinks with its open section: measure again.
   if (!ctx) return null
   const g = normalizeCardGroupAttrs(ctx.group.attrs)
   const card = ctx.card ? normalizeCardAttrs(ctx.card.attrs) : null
@@ -653,109 +682,119 @@ function CardToolbarBody({ editor, onPickImage }: { editor: Editor; onPickImage:
   const href = card?.href ?? ""
   const hrefInvalid = !!ctx.card && !!(ctx.card.attrs.href as string | null) && !isSafeHref(ctx.card.attrs.href)
   const altMissing = !!card?.src && !card.decorative && !card.alt.trim()
+  const hoverLabel = (h: (typeof CARD_HOVERS)[number]) => S.cards[h === "none" ? "hoverNone" : h === "border" ? "hoverBorder" : h]
 
   return (
-    <div className={barClass} dir="rtl" data-rc-toolbar="cards">
-      <div className={rowClass}>
-        <span className="text-muted-foreground px-1 text-[11px]">{S.cards.columns}</span>
-        {[1, 2, 3, 4].map((n) => (
-          <Btn key={n} label={`${S.cards.columns} ${n}`} pressed={g.columns === n} onClick={() => setGroup({ columns: n })}>
-            {n}
-          </Btn>
-        ))}
-        <Sep />
-        <span className="text-muted-foreground px-1 text-[11px]">{S.cards.imagePos}</span>
-        {CARD_IMAGE_POSITIONS.map((p) => (
-          <Btn key={p} wide label={S.cards[p]} pressed={g.image === p} onClick={() => setGroup({ image: p })}>
-            {S.cards[p]}
-          </Btn>
-        ))}
-        <Sep />
-        <span className="text-muted-foreground px-1 text-[11px]">{S.cards.style}</span>
-        {CARD_VARIANTS.map((v) => (
-          <Btn key={v} wide label={S.cards[v]} pressed={g.variant === v} onClick={() => setGroup({ variant: v })}>
-            {S.cards[v]}
-          </Btn>
-        ))}
-        <Sep />
-        <span className="text-muted-foreground px-1 text-[11px]">{S.cards.ratio}</span>
-        {CARD_RATIOS.map((r) => (
-          <Btn key={r} wide label={r === "original" ? S.cards.original : r} pressed={g.ratio === r} onClick={() => setGroup({ ratio: r })}>
-            {r === "original" ? S.cards.original : r}
-          </Btn>
-        ))}
-        <Sep />
-        <span className="text-muted-foreground px-1 text-[11px]">{S.cards.layout}</span>
-        {CARD_LAYOUTS.map((l) => (
-          <Btn key={l} wide label={S.cards[l]} pressed={g.layout === l} onClick={() => setGroup({ layout: l })}>
-            {S.cards[l]}
-          </Btn>
-        ))}
-        <Sep />
-        <span className="text-muted-foreground px-1 text-[11px]">{S.cards.hover}</span>
-        {CARD_HOVERS.map((h) => (
-          <Btn
-            key={h}
-            wide
-            label={S.cards[h === "none" ? "hoverNone" : h === "border" ? "hoverBorder" : h]}
-            pressed={g.hover === h}
-            onClick={() => setGroup({ hover: h })}
-          >
-            {S.cards[h === "none" ? "hoverNone" : h === "border" ? "hoverBorder" : h]}
-          </Btn>
-        ))}
-      </div>
-
+    <div className={barClass} dir={UI_DIR} data-rc-toolbar="cards">
+      {/* One short row: what you do with the card, and the sections that open below only when wanted. */}
       <div className={rowClass}>
         <Btn wide label={S.cards.add} onClick={() => insertAfter(emptyCard())}>
-          <PlusIcon className="size-4" />
-          <span className="ms-1">{S.cards.add}</span>
+          <span className="flex items-center gap-1">
+            <PlusIcon className="size-4" />
+            {S.cards.add}
+          </span>
         </Btn>
         {ctx.card ? (
           <>
             <Btn label={S.cards.duplicate} onClick={() => insertAfter(ctx.card!.copy(ctx.card!.content))}>
               <DocumentDuplicateIcon className="size-4" />
             </Btn>
-            {/* RTL dashboard: "back" points right. */}
+            {/* RTL dashboard: "back" points right (the arrows turn around in the English, left-to-right interface). */}
             <Btn
               label={S.cards.moveBack}
               disabled={ctx.index <= 0}
               onClick={() => moveCard(view, ctx.groupPos, ctx.index, ctx.index - 1)}
             >
-              <ChevronRightIcon className="size-4" />
+              <ChevronRightIcon className="size-4 ltr:rotate-180" />
             </Btn>
             <Btn
               label={S.cards.moveForward}
               disabled={ctx.index >= ctx.group.childCount - 1}
               onClick={() => moveCard(view, ctx.groupPos, ctx.index, ctx.index + 1)}
             >
-              <ChevronLeftIcon className="size-4" />
+              <ChevronLeftIcon className="size-4 ltr:rotate-180" />
             </Btn>
             <Btn label={card?.src ? S.image.replace : S.cards.addImage} onClick={() => ctx.cardPos != null && onPickImage(ctx.cardPos)}>
               <PhotoIcon className="size-4" />
             </Btn>
-            {card?.src ? (
-              <Btn wide label={S.cards.removeImage} onClick={() => setCard({ src: null, alt: "", naturalWidth: null, naturalHeight: null })}>
-                {S.cards.removeImage}
-              </Btn>
-            ) : null}
+            <Btn label={S.float.float} onClick={() => ctx.cardPos != null && floatCard(view, ctx.cardPos)}>
+              <ArrowsPointingOutIcon className="size-4" />
+            </Btn>
             <Btn label={S.cards.remove} onClick={removeCard}>
               <TrashIcon className="size-4" />
             </Btn>
           </>
         ) : null}
         <Sep />
-        <Btn
-          wide
-          label={S.cards.removeGroup}
-          onClick={removeGroup}
-        >
-          {S.cards.removeGroup}
-        </Btn>
+        <SectionBtn icon={Squares2X2Icon} label={S.cards.groupSection} open={panel === "group"} onClick={() => toggle("group")} />
+        {ctx.card ? (
+          <>
+            <SectionBtn icon={PencilSquareIcon} label={S.cards.cardSection} open={panel === "card"} onClick={() => toggle("card")} />
+            <span className="relative">
+              <SectionBtn icon={LinkIcon} label={S.cards.linkSection} open={panel === "link"} onClick={() => toggle("link")} />
+              {hrefInvalid || altMissing ? (
+                <span className="bg-destructive absolute -end-0.5 -top-0.5 size-2 rounded-full" aria-hidden />
+              ) : null}
+            </span>
+          </>
+        ) : null}
       </div>
 
-      {ctx.card && card ? (
-        <div className={cn(rowClass, "gap-1.5")}>
+      {panel === "group" ? (
+        <div className={cn(rowClass, "gap-1 border-t pt-1.5")}>
+          {/* One card floating on its own has no row to split: its size is the box (the item's handles). */}
+          {ctx.group.childCount === 1 && freeItemContext(editor.state) ? null : (
+            <Group caption={S.cards.columns}>
+              {[1, 2, 3, 4].map((n) => (
+                <Btn key={n} label={`${S.cards.columns} ${n}`} pressed={g.columns === n} onClick={() => setGroup({ columns: n })}>
+                  {n}
+                </Btn>
+              ))}
+            </Group>
+          )}
+          <Group caption={S.cards.imagePos}>
+            {CARD_IMAGE_POSITIONS.map((p) => (
+              <Btn key={p} wide label={S.cards[p]} pressed={g.image === p} onClick={() => setGroup({ image: p })}>
+                {S.cards[p]}
+              </Btn>
+            ))}
+          </Group>
+          <Group caption={S.cards.style}>
+            {CARD_VARIANTS.map((v) => (
+              <Btn key={v} wide label={S.cards[v]} pressed={g.variant === v} onClick={() => setGroup({ variant: v })}>
+                {S.cards[v]}
+              </Btn>
+            ))}
+          </Group>
+          <Group caption={S.cards.ratio}>
+            {CARD_RATIOS.map((r) => (
+              <Btn key={r} wide label={r === "original" ? S.cards.original : r} pressed={g.ratio === r} onClick={() => setGroup({ ratio: r })}>
+                {r === "original" ? S.cards.original : r}
+              </Btn>
+            ))}
+          </Group>
+          <Group caption={S.cards.layout}>
+            {CARD_LAYOUTS.map((l) => (
+              <Btn key={l} wide label={S.cards[l]} pressed={g.layout === l} onClick={() => setGroup({ layout: l })}>
+                {S.cards[l]}
+              </Btn>
+            ))}
+          </Group>
+          <Group caption={S.cards.hover}>
+            {CARD_HOVERS.map((h) => (
+              <Btn key={h} wide label={hoverLabel(h)} pressed={g.hover === h} onClick={() => setGroup({ hover: h })}>
+                {hoverLabel(h)}
+              </Btn>
+            ))}
+          </Group>
+          <Btn wide label={S.cards.removeGroup} onClick={removeGroup}>
+            {S.cards.removeGroup}
+          </Btn>
+        </div>
+      ) : null}
+
+      {panel === "card" && ctx.card && card ? (
+        <div className={cn(rowClass, "gap-1.5 border-t pt-1.5")}>
           <span className="text-muted-foreground px-1 text-[11px]">{S.cards.icon}</span>
           <select
             className={inputClass}
@@ -807,8 +846,8 @@ function CardToolbarBody({ editor, onPickImage }: { editor: Editor; onPickImage:
         </div>
       ) : null}
 
-      {ctx.card && card ? (
-        <div className={cn(rowClass, "gap-1.5")}>
+      {panel === "link" && ctx.card && card ? (
+        <div className={cn(rowClass, "gap-1.5 border-t pt-1.5")}>
           <input
             className={cn(inputClass, "w-52", hrefInvalid && "border-destructive")}
             dir="ltr"
@@ -837,6 +876,9 @@ function CardToolbarBody({ editor, onPickImage }: { editor: Editor; onPickImage:
                 <input type="checkbox" checked={card.decorative} onChange={(e) => setCard({ decorative: e.target.checked })} />
                 {S.image.decorative}
               </label>
+              <Btn wide label={S.cards.removeImage} onClick={() => setCard({ src: null, alt: "", naturalWidth: null, naturalHeight: null })}>
+                {S.cards.removeImage}
+              </Btn>
             </>
           ) : null}
         </div>
@@ -870,33 +912,9 @@ function RatioIcon({ widths, dir }: { widths: number[]; dir: string }) {
   )
 }
 
-export function ColumnsToolbar({ editor }: { editor: Editor }) {
-  return (
-    <BubbleMenu
-      editor={editor}
-      pluginKey={columnsMenuKey}
-      appendTo={appendToBody}
-      options={inCanvas("top-start")}
-      className="z-[70]"
-      getReferencedVirtualElement={() => {
-        const ctx = columnsContext(editor.state)
-        const dom = ctx ? (editor.view.nodeDOM(ctx.pos) as HTMLElement | null) : null
-        if (!dom) return null
-        return { getBoundingClientRect: () => dom.getBoundingClientRect(), getClientRects: () => dom.getClientRects() }
-      }}
-      shouldShow={({ editor: ed, state }) =>
-        ed.isEditable && !selectedImage(state) && !cardContext(state) && !!columnsContext(state)
-      }
-    >
-      <ColumnsToolbarBody editor={editor} />
-    </BubbleMenu>
-  )
-}
-
-function ColumnsToolbarBody({ editor }: { editor: Editor }) {
+export function ColumnsToolbarBody({ editor }: { editor: Editor }) {
   useEditorTick(editor)
   const ctx = columnsContext(editor.state)
-  useRepositionMenu(editor, columnsMenuKey, ctx ? ctx.pos : null)
   if (!ctx) return null
   const { view } = editor
   const count = ctx.node.childCount
@@ -908,7 +926,7 @@ function ColumnsToolbarBody({ editor }: { editor: Editor }) {
   const countLabel = { 2: S.layout.cols2, 3: S.layout.cols3, 4: S.layout.cols4 } as Record<number, string>
 
   return (
-    <div className={barClass} dir="rtl">
+    <div className={barClass} dir={UI_DIR} data-rc-toolbar="columns">
       <div className={rowClass}>
         {[2, 3, 4].map((n) => (
           <Btn key={n} wide label={countLabel[n]} pressed={count === n} onClick={() => setColumnCount(view, ctx, n)}>
@@ -937,6 +955,20 @@ function ColumnsToolbarBody({ editor }: { editor: Editor }) {
           {S.layout.mobileReverse}
         </Btn>
         <Sep />
+        <span className="text-muted-foreground px-1 text-[11px]">{S.layout.sticky}</span>
+        <select
+          className={cn(inputClass, "h-7")}
+          value={String(ctx.attrs.sticky ?? 0)}
+          onChange={(e) => setColumnsAttrs(view, ctx, { sticky: Number(e.target.value) })}
+        >
+          <option value="0">{S.layout.stickyNone}</option>
+          {widths.map((_, i) => (
+            <option key={i} value={String(i + 1)}>
+              {i + 1}
+            </option>
+          ))}
+        </select>
+        <Sep />
         <Btn wide label={S.layout.unwrap} onClick={() => unwrapColumns(view, ctx)}>
           {S.layout.unwrap}
         </Btn>
@@ -952,9 +984,9 @@ function ColumnsToolbarBody({ editor }: { editor: Editor }) {
 // Text box — style presets + optional title
 // ============================================================
 
-const tboxMenuKey = new PluginKey("richPageTextBox")
+const TBOX_ORDER: readonly string[] = ["plain", "outline", "note", "info", "success", "warning", "tip"]
 
-function textBoxContext(state: EditorState): { pos: number; node: PMNode } | null {
+export function textBoxContext(state: EditorState): { pos: number; node: PMNode } | null {
   const { $from } = state.selection
   for (let d = $from.depth; d >= 0; d--) {
     const n = $from.node(d)
@@ -967,33 +999,9 @@ function textBoxContext(state: EditorState): { pos: number; node: PMNode } | nul
   return null
 }
 
-export function TextBoxToolbar({ editor }: { editor: Editor }) {
-  return (
-    <BubbleMenu
-      editor={editor}
-      pluginKey={tboxMenuKey}
-      appendTo={appendToBody}
-      options={inCanvas("top-start")}
-      className="z-[70]"
-      getReferencedVirtualElement={() => {
-        const ctx = textBoxContext(editor.state)
-        const dom = ctx ? (editor.view.nodeDOM(ctx.pos) as HTMLElement | null) : null
-        if (!dom) return null
-        return { getBoundingClientRect: () => dom.getBoundingClientRect(), getClientRects: () => dom.getClientRects() }
-      }}
-      shouldShow={({ editor: ed, state }) =>
-        ed.isEditable && !selectedImage(state) && !!textBoxContext(state)
-      }
-    >
-      <TextBoxToolbarBody editor={editor} />
-    </BubbleMenu>
-  )
-}
-
-function TextBoxToolbarBody({ editor }: { editor: Editor }) {
+export function TextBoxToolbarBody({ editor }: { editor: Editor }) {
   useEditorTick(editor)
   const ctx = textBoxContext(editor.state)
-  useRepositionMenu(editor, tboxMenuKey, ctx?.pos)
   if (!ctx) return null
   const tbox = String(ctx.node.attrs.tbox ?? "note")
   const title = String(ctx.node.attrs.title ?? "")
@@ -1002,13 +1010,24 @@ function TextBoxToolbarBody({ editor }: { editor: Editor }) {
       editor.view.state.tr.setNodeMarkup(ctx.pos, undefined, { ...ctx.node.attrs, ...attrs }),
     )
   return (
-    <div className={barClass} dir="rtl" data-rc-toolbar="textbox">
+    <div className={barClass} dir={UI_DIR} data-rc-toolbar="textbox">
+      {/* One row: the look of the box (the page's own text design first), and its optional title. */}
       <div className={rowClass}>
-        {TEXT_BOX_STYLES.map((t) => (
-          <Btn key={t} wide label={S.tbox[t]} pressed={tbox === t} onClick={() => set({ tbox: t })}>
-            {S.tbox[t]}
-          </Btn>
-        ))}
+        <label className="flex items-center gap-1 text-[11px]">
+          <span className="text-muted-foreground">{S.float.styleLabel}</span>
+          <select
+            className={cn(inputClass, "w-56")}
+            aria-label={S.float.styleLabel}
+            value={tbox}
+            onChange={(e) => set({ tbox: e.target.value })}
+          >
+            {[...TEXT_BOX_STYLES].sort((a, b) => TBOX_ORDER.indexOf(a) - TBOX_ORDER.indexOf(b)).map((t) => (
+              <option key={t} value={t}>
+                {S.tbox[t]}
+              </option>
+            ))}
+          </select>
+        </label>
         <Sep />
         <input
           className={cn(inputClass, "w-40")}
@@ -1026,35 +1045,97 @@ function TextBoxToolbarBody({ editor }: { editor: Editor }) {
 // Free item — lock, layer, hide, name, delete
 // ============================================================
 
-const freeMenuKey = new PluginKey("richPageFreeItem")
 
-export function FreeItemToolbar({ editor }: { editor: Editor }) {
+type FreePanel = "size" | "arrange" | "show" | "more" | null
+/** Which section of the floating item's bar is open is remembered from one item to the next. */
+let lastFreePanel: FreePanel = null
+
+/** A small captioned group of controls inside an opened section of a bar. */
+function Group({ caption, children }: { caption: string; children: ReactNode }) {
   return (
-    <BubbleMenu
-      editor={editor}
-      pluginKey={freeMenuKey}
-      appendTo={appendToBody}
-      options={inCanvas("top-start")}
-      className="z-[70]"
-      getReferencedVirtualElement={() => {
-        const ctx = freeItemContext(editor.state)
-        const dom = ctx ? (editor.view.nodeDOM(ctx.pos) as HTMLElement | null) : null
-        if (!dom) return null
-        return { getBoundingClientRect: () => dom.getBoundingClientRect(), getClientRects: () => dom.getClientRects() }
-      }}
-      shouldShow={({ editor: ed, state }) =>
-        ed.isEditable && !selectedImage(state) && !!freeItemContext(state)
-      }
-    >
-      <FreeItemToolbarBody editor={editor} />
-    </BubbleMenu>
+    <div className="flex flex-wrap items-center gap-0.5 rounded-md border px-1 py-0.5">
+      <span className="text-muted-foreground px-1 text-[10px] font-medium">{caption}</span>
+      {children}
+    </div>
   )
 }
 
-function FreeItemToolbarBody({ editor }: { editor: Editor }) {
+/** A section button of a bar: icon, short text, and pressed while its section is open. */
+function SectionBtn({ icon: Icon, label, open, onClick }: { icon: typeof PlusIcon; label: string; open: boolean; onClick: () => void }) {
+  return (
+    <Btn wide label={label} pressed={open} onClick={onClick}>
+      <span className="flex items-center gap-1">
+        <Icon className="size-4" />
+        <span>{label}</span>
+        <ChevronDownIcon className={cn("size-3 transition-transform", open && "rotate-180")} />
+      </span>
+    </Btn>
+  )
+}
+
+/** A number box that commits on Enter / when it loses focus (one undo step) and steps with the arrow keys. */
+function NumField({
+  label,
+  value,
+  min,
+  max,
+  placeholder,
+  suffix,
+  onCommit,
+}: {
+  label: string
+  value: number | null
+  min: number
+  max: number
+  placeholder?: string
+  suffix?: string
+  /** `null` = the box was emptied. */
+  onCommit: (n: number | null) => void
+}) {
+  const shown = value == null ? "" : String(Math.round(value * 100) / 100)
+  const [text, setText] = useState(shown)
+  const commit = () => {
+    if (text.trim() === "") return text === shown ? undefined : onCommit(null)
+    const n = Number(text)
+    if (!Number.isFinite(n)) return setText(shown)
+    if (String(n) !== shown) onCommit(Math.min(max, Math.max(min, n)))
+  }
+  return (
+    <label className="flex items-center gap-1 text-[11px]">
+      <span className="text-muted-foreground">{label}</span>
+      <input
+        type="number"
+        dir="ltr"
+        className={cn(inputClass, "w-[4.5rem]")}
+        min={min}
+        max={max}
+        step="any"
+        value={text}
+        placeholder={placeholder}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault()
+            commit()
+          }
+        }}
+      />
+      {suffix ? <span className="text-muted-foreground">{suffix}</span> : null}
+    </label>
+  )
+}
+
+export function FreeItemToolbarBody({ editor }: { editor: Editor }) {
   useEditorTick(editor)
   const ctx = freeItemContext(editor.state)
-  useRepositionMenu(editor, freeMenuKey, ctx?.pos)
+  const [panel, setPanelState] = useState<FreePanel>(lastFreePanel)
+  const setPanel = (p: FreePanel) => {
+    lastFreePanel = p
+    setPanelState(p)
+  }
+  const toggle = (p: Exclude<FreePanel, null>) => setPanel(panel === p ? null : p)
+  // The bar grows and shrinks with its open section: measure again.
   if (!ctx) return null
   const a = normalizeFreeItemAttrs(ctx.node.attrs)
   const dev: FreeDevice =
@@ -1070,6 +1151,14 @@ function FreeItemToolbarBody({ editor }: { editor: Editor }) {
       editor.view.state.tr.setNodeMarkup(ctx.pos, undefined, { ...ctx.node.attrs, ...attrs }),
     )
   const setBox = (b: Partial<typeof box>) => set({ [dev]: freeBoxToString({ ...box, ...b }) })
+  // The box is stored in % of its host; the fields speak pixels (of the page, whatever the canvas zoom).
+  const stage = editor.view.nodeDOM(ctx.pos) as HTMLElement | null
+  const host = stage ? itemHost(stage) : null
+  const hostW = host?.offsetWidth || 0
+  const hostH = host?.offsetHeight || 0
+  const toPx = (pct: number, of: number) => (of ? Math.round((pct / 100) * of) : pct)
+  const toPct = (px: number, of: number) => (of ? (px / of) * 100 : px)
+  const unit = hostW ? "px" : "%"
   const align = (mode: "start" | "center" | "end" | "top" | "middle" | "bottom") =>
     alignFreeItem(editor.view, ctx.pos, ctx.node, dev, mode)
   const toggleHide = (d: string) => {
@@ -1084,116 +1173,188 @@ function FreeItemToolbarBody({ editor }: { editor: Editor }) {
       editor.view.focus()
     })
   return (
-    <div className={barClass} dir="rtl" data-rc-toolbar="free-item">
+    <div className={barClass} dir={UI_DIR} data-rc-toolbar="free-item">
+      {/* One short row; each section opens below it only when it is wanted. */}
       <div className={rowClass}>
-        <Btn label={S.free.layerUp} onClick={() => setBox({ z: Math.min(50, box.z + 1) })}>
-          <ChevronUpIcon className="size-4" />
-        </Btn>
-        <Btn label={S.free.layerDown} onClick={() => setBox({ z: Math.max(0, box.z - 1) })}>
-          <ChevronDownIcon className="size-4" />
-        </Btn>
-        <Btn label={S.free.bringFront} onClick={() => setBox({ z: 50 })}>
-          <ArrowUpIcon className="size-4" />
-        </Btn>
-        <Btn label={S.free.sendBack} onClick={() => setBox({ z: 0 })}>
-          <ArrowDownIcon className="size-4" />
-        </Btn>
-        <Sep />
-        {/* Align: horizontal trio then vertical trio (RTL-safe labels). */}
-        <Btn label={S.free.alignStart} onClick={() => align("start")}>
-          <ChevronLeftIcon className="size-4 rtl:-scale-x-100" />
-        </Btn>
-        <Btn label={S.free.alignCenter} onClick={() => align("center")}>
-          <ArrowsPointingOutIcon className="size-4" />
-        </Btn>
-        <Btn label={S.free.alignEnd} onClick={() => align("end")}>
-          <ChevronRightIcon className="size-4 rtl:-scale-x-100" />
-        </Btn>
-        <Btn label={S.free.alignTop} onClick={() => align("top")}>
-          <ArrowUpIcon className="size-4" />
-        </Btn>
-        <Btn label={S.free.alignMiddle} onClick={() => align("middle")}>
-          <ChevronUpIcon className="size-4 rotate-90" />
-        </Btn>
-        <Btn label={S.free.alignBottom} onClick={() => align("bottom")}>
-          <ArrowDownIcon className="size-4" />
-        </Btn>
-        {dev !== "d" && freeItemHasOwnBox(a, dev) && (
-          <Btn
-            label={S.free.resetDevice}
-            onClick={() => resetFreeItemDevice(editor.view, ctx.pos, ctx.node, dev)}
-          >
-            <ArrowPathIcon className="size-4" />
-          </Btn>
-        )}
+        <SectionBtn icon={ArrowsPointingOutIcon} label={S.float.size} open={panel === "size"} onClick={() => toggle("size")} />
+        <SectionBtn icon={Squares2X2Icon} label={S.float.arrange} open={panel === "arrange"} onClick={() => toggle("arrange")} />
+        <SectionBtn
+          icon={hidden.size ? EyeSlashIcon : EyeIcon}
+          label={S.float.showOn}
+          open={panel === "show"}
+          onClick={() => toggle("show")}
+        />
+        <SectionBtn icon={EllipsisHorizontalIcon} label={S.float.more} open={panel === "more"} onClick={() => toggle("more")} />
         <Sep />
         <Btn label={a.lock ? S.free.unlock : S.free.lock} pressed={a.lock} onClick={() => set({ lock: !a.lock })}>
           <LockClosedIcon className="size-4" />
         </Btn>
-        {(["desktop", "tablet", "mobile"] as const).map((d) => (
-          <Btn
-            key={d}
-            label={`${S.free.hide} ${S.designer[d]}`}
-            pressed={hidden.has(d)}
-            onClick={() => toggleHide(d)}
-          >
-            <EyeSlashIcon className="size-4" />
-          </Btn>
-        ))}
-        <Sep />
-        <input
-          className={cn(inputClass, "w-28")}
-          placeholder={S.free.namePlaceholder}
-          aria-label={S.free.name}
-          value={a.name}
-          onChange={(e) => set({ name: e.target.value })}
-        />
-        <Sep />
-        {/* Entrance animation (spec §12) — plays in preview / on the site. */}
-        <select
-          className={cn(inputClass, "w-32")}
-          aria-label={S.anim.label}
-          title={S.anim.label}
-          value={a.anim}
-          onChange={(e) => set({ anim: e.target.value })}
-        >
-          {ANIM_KINDS.map((k) => (
-            <option key={k} value={k}>
-              {ANIM_LABEL[k]}
-            </option>
-          ))}
-        </select>
-        {a.anim !== "none" ? (
-          <>
-            <input
-              type="number"
-              className={cn(inputClass, "w-16")}
-              min="0.2"
-              max="2"
-              step="0.1"
-              aria-label={S.anim.dur}
-              title={S.anim.dur}
-              value={a.animDur}
-              onChange={(e) => set({ animDur: Number(e.target.value) || 0.6 })}
-            />
-            <input
-              type="number"
-              className={cn(inputClass, "w-16")}
-              min="0"
-              max="3"
-              step="0.1"
-              aria-label={S.anim.delay}
-              title={S.anim.delay}
-              value={a.animDelay}
-              onChange={(e) => set({ animDelay: Number(e.target.value) || 0 })}
-            />
-          </>
-        ) : null}
-        <Sep />
+        <Btn label={S.float.unfloat} onClick={() => unfloat(editor.view, ctx.pos)}>
+          <ArrowUturnLeftIcon className="size-4" />
+        </Btn>
         <Btn label={S.free.remove} onClick={remove}>
           <TrashIcon className="size-4" />
         </Btn>
       </div>
+
+      {panel === "size" ? (
+        <div className={cn(rowClass, "gap-x-3 gap-y-1 border-t pt-1.5")}>
+          <NumField
+            key={`w${box.w}`}
+            label={S.float.width}
+            suffix={unit}
+            min={toPx(5, hostW)}
+            max={toPx(100, hostW)}
+            value={toPx(box.w, hostW)}
+            onCommit={(n) => n != null && setBox({ w: toPct(n, hostW) })}
+          />
+          <NumField
+            key={`h${box.h}`}
+            label={S.float.height}
+            suffix={hostH ? "px" : "%"}
+            min={toPx(3, hostH)}
+            max={toPx(400, hostH)}
+            placeholder={S.float.auto}
+            value={box.h > 0 ? toPx(box.h, hostH) : null}
+            onCommit={(n) => setBox({ h: n == null ? 0 : toPct(n, hostH) })}
+          />
+          {box.h > 0 ? (
+            <Btn wide label={S.float.autoHeight} onClick={() => setBox({ h: 0 })}>
+              {S.float.autoHeight}
+            </Btn>
+          ) : null}
+          <NumField
+            key={`x${box.x}`}
+            label={S.float.posX}
+            suffix={unit}
+            min={toPx(-50, hostW)}
+            max={toPx(150, hostW)}
+            value={toPx(box.x, hostW)}
+            onCommit={(n) => n != null && setBox({ x: toPct(n, hostW) })}
+          />
+          <NumField
+            key={`y${box.y}`}
+            label={S.float.posY}
+            suffix={hostH ? "px" : "%"}
+            min={toPx(-50, hostH)}
+            max={toPx(400, hostH)}
+            value={toPx(box.y, hostH)}
+            onCommit={(n) => n != null && setBox({ y: toPct(n, hostH) })}
+          />
+          <NumField key={`r${box.r}`} label={S.float.rotation} suffix="°" min={-180} max={180} value={box.r} onCommit={(n) => n != null && setBox({ r: n })} />
+        </div>
+      ) : null}
+
+      {panel === "arrange" ? (
+        <div className={cn(rowClass, "gap-1 border-t pt-1.5")}>
+          <Group caption={S.float.layer}>
+            <Btn label={S.free.bringFront} onClick={() => setBox({ z: 50 })}>
+              <ArrowUpIcon className="size-4" />
+            </Btn>
+            <Btn label={S.free.layerUp} onClick={() => setBox({ z: Math.min(50, box.z + 1) })}>
+              <ChevronUpIcon className="size-4" />
+            </Btn>
+            <Btn label={S.free.layerDown} onClick={() => setBox({ z: Math.max(0, box.z - 1) })}>
+              <ChevronDownIcon className="size-4" />
+            </Btn>
+            <Btn label={S.free.sendBack} onClick={() => setBox({ z: 0 })}>
+              <ArrowDownIcon className="size-4" />
+            </Btn>
+          </Group>
+          <Group caption={S.float.align}>
+            {/* Horizontal trio then vertical trio (RTL-safe). */}
+            <Btn label={S.free.alignStart} onClick={() => align("start")}>
+              <ChevronLeftIcon className="size-4 rtl:-scale-x-100" />
+            </Btn>
+            <Btn label={S.free.alignCenter} onClick={() => align("center")}>
+              <ArrowsPointingOutIcon className="size-4" />
+            </Btn>
+            <Btn label={S.free.alignEnd} onClick={() => align("end")}>
+              <ChevronRightIcon className="size-4 rtl:-scale-x-100" />
+            </Btn>
+            <Sep />
+            <Btn label={S.free.alignTop} onClick={() => align("top")}>
+              <ArrowUpIcon className="size-4" />
+            </Btn>
+            <Btn label={S.free.alignMiddle} onClick={() => align("middle")}>
+              <ChevronUpIcon className="size-4 rotate-90" />
+            </Btn>
+            <Btn label={S.free.alignBottom} onClick={() => align("bottom")}>
+              <ArrowDownIcon className="size-4" />
+            </Btn>
+          </Group>
+          {dev !== "d" && freeItemHasOwnBox(a, dev) && (
+            <Btn wide label={S.free.resetDevice} onClick={() => resetFreeItemDevice(editor.view, ctx.pos, ctx.node, dev)}>
+              <span className="flex items-center gap-1">
+                <ArrowPathIcon className="size-4" />
+                {S.free.resetDevice}
+              </span>
+            </Btn>
+          )}
+        </div>
+      ) : null}
+
+      {panel === "show" ? (
+        <div className={cn(rowClass, "gap-1 border-t pt-1.5")}>
+          <Group caption={S.float.hiddenOn}>
+            {(["desktop", "tablet", "mobile"] as const).map((d) => (
+              <Btn key={d} wide label={`${S.free.hide} ${S.designer[d]}`} pressed={hidden.has(d)} onClick={() => toggleHide(d)}>
+                <span className="flex items-center gap-1">
+                  {hidden.has(d) ? <EyeSlashIcon className="size-4" /> : <EyeIcon className="size-4" />}
+                  {S.designer[d]}
+                </span>
+              </Btn>
+            ))}
+          </Group>
+        </div>
+      ) : null}
+
+      {panel === "more" ? (
+        <div className={cn(rowClass, "gap-x-2 gap-y-1 border-t pt-1.5")}>
+          <input
+            className={cn(inputClass, "w-32")}
+            placeholder={S.free.namePlaceholder}
+            aria-label={S.free.name}
+            value={a.name}
+            onChange={(e) => set({ name: e.target.value })}
+          />
+          <Sep />
+          {/* Entrance animation (spec §12) — plays in preview / on the site. */}
+          <select className={cn(inputClass, "w-32")} aria-label={S.anim.label} title={S.anim.label} value={a.anim} onChange={(e) => set({ anim: e.target.value })}>
+            {ANIM_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {ANIM_LABEL[k]}
+              </option>
+            ))}
+          </select>
+          {a.anim !== "none" ? (
+            <>
+              <input
+                type="number"
+                className={cn(inputClass, "w-16")}
+                min="0.2"
+                max="2"
+                step="0.1"
+                aria-label={S.anim.dur}
+                title={S.anim.dur}
+                value={a.animDur}
+                onChange={(e) => set({ animDur: Number(e.target.value) || 0.6 })}
+              />
+              <input
+                type="number"
+                className={cn(inputClass, "w-16")}
+                min="0"
+                max="3"
+                step="0.1"
+                aria-label={S.anim.delay}
+                title={S.anim.delay}
+                value={a.animDelay}
+                onChange={(e) => set({ animDelay: Number(e.target.value) || 0 })}
+              />
+            </>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -1202,7 +1363,6 @@ function FreeItemToolbarBody({ editor }: { editor: Editor }) {
 // About blocks — attr editors for the §11 block nodes
 // ============================================================
 
-const aboutMenuKey = new PluginKey("richPageAboutBlocks")
 
 const ABOUT_TOOLBAR_NODES = new Set([
   "aboutMap",
@@ -1216,6 +1376,23 @@ const ABOUT_TOOLBAR_NODES = new Set([
   "logoItem",
   "galleryItem",
   "socialItem",
+  // Extra blocks (§16.3–16.5)
+  "readMore",
+  "stepsBlock",
+  "stepItem",
+  "barItem",
+  "flipGrid",
+  "marquee",
+  "bentoGrid",
+  "bentoCell",
+  "tabsBlock",
+  "contactBlock",
+  "qrBlock",
+  "beforeAfter",
+  "audioBlock",
+  "pdfBlock",
+  "footnote",
+  "contactForm",
 ])
 
 export function aboutBlockContext(state: EditorState): { pos: number; node: PMNode } | null {
@@ -1231,48 +1408,17 @@ export function aboutBlockContext(state: EditorState): { pos: number; node: PMNo
   return null
 }
 
-export function AboutBlockToolbar({
+export function AboutBlockToolbarBody({
   editor,
   onPickMedia,
+  onUploadFile,
 }: {
   editor: Editor
   onPickMedia?: (cb: (url: string) => void) => void
-}) {
-  return (
-    <BubbleMenu
-      editor={editor}
-      pluginKey={aboutMenuKey}
-      appendTo={appendToBody}
-      options={inCanvas("top-start")}
-      className="z-[70]"
-      getReferencedVirtualElement={() => {
-        const ctx = aboutBlockContext(editor.state)
-        const dom = ctx ? (editor.view.nodeDOM(ctx.pos) as HTMLElement | null) : null
-        if (!dom) return null
-        return { getBoundingClientRect: () => dom.getBoundingClientRect(), getClientRects: () => dom.getClientRects() }
-      }}
-      shouldShow={({ editor: ed, state }) =>
-        ed.isEditable &&
-        !selectedImage(state) &&
-        !freeItemContext(state) &&
-        !!aboutBlockContext(state)
-      }
-    >
-      <AboutBlockToolbarBody editor={editor} onPickMedia={onPickMedia} />
-    </BubbleMenu>
-  )
-}
-
-function AboutBlockToolbarBody({
-  editor,
-  onPickMedia,
-}: {
-  editor: Editor
-  onPickMedia?: (cb: (url: string) => void) => void
+  onUploadFile?: (file: File) => Promise<string>
 }) {
   useEditorTick(editor)
   const ctx = aboutBlockContext(editor.state)
-  useRepositionMenu(editor, aboutMenuKey, ctx?.pos)
   if (!ctx) return null
   const { pos, node } = ctx
   const name = node.type.name
@@ -1387,6 +1533,7 @@ function AboutBlockToolbarBody({
           <AboutField label={S.blocks.title}>
             <AboutTxt value={a.title} onChange={(v) => set({ title: v })} />
           </AboutField>
+          <AboutCheck checked={a.sticky} onChange={(v) => set({ sticky: v })} label={S.blocks.tocSticky} />
           <span className="w-full text-[10px] text-muted-foreground">{S.blocks.tocNote}</span>
         </>
       )
@@ -1526,6 +1673,275 @@ function AboutBlockToolbarBody({
       )
       break
     }
+    case "readMore":
+      body = <AboutCheck checked={node.attrs.open === true} onChange={(v) => set({ open: v })} label={X.open} />
+      break
+    case "stepsBlock":
+      body = <AboutCheck checked={node.attrs.numbers !== false} onChange={(v) => set({ numbers: v })} label={X.numbers} />
+      break
+    case "stepItem": {
+      const parentPos = editor.state.doc.resolve(pos).before()
+      const parent = editor.state.doc.resolve(pos).parent
+      body = (
+        <>
+          <AboutField label={X.icon}>
+            <AboutSel
+              value={String(node.attrs.icon ?? "")}
+              onChange={(v) => set({ icon: v })}
+              options={[["", X.noIcon] as const, ...ICON_NAMES.map((i) => [i, i] as const)]}
+            />
+          </AboutField>
+          {parent.type.name === "stepsBlock" ? (
+            <AboutCheck
+              checked={parent.attrs.numbers !== false}
+              onChange={(v) =>
+                editor.view.dispatch(editor.view.state.tr.setNodeMarkup(parentPos, undefined, { ...parent.attrs, numbers: v }))
+              }
+              label={X.numbers}
+            />
+          ) : null}
+        </>
+      )
+      break
+    }
+    case "barItem":
+      body = (
+        <AboutField label={X.value}>
+          <AboutNum value={normalizeBarValue(node.attrs.value)} min={0} max={100} onChange={(v) => set({ value: v })} />
+        </AboutField>
+      )
+      break
+    case "flipGrid": {
+      const a = normalizeFlips(node.attrs)
+      body = (
+        <AboutField label={X.cols}>
+          <AboutSel value={String(a.cols)} onChange={(v) => set({ cols: Number(v) })} options={FLIP_COLS.map((c) => [String(c), String(c)] as const)} />
+        </AboutField>
+      )
+      break
+    }
+    case "marquee": {
+      const a = normalizeMarquee(node.attrs)
+      const speedLabel = { slow: X.slow, normal: X.normal, fast: X.fast }
+      body = (
+        <>
+          <AboutField label={X.speed}>
+            <AboutSel value={a.speed} onChange={(v) => set({ speed: v })} options={MARQUEE_SPEEDS.map((v) => [v, speedLabel[v]] as const)} />
+          </AboutField>
+          <AboutCheck checked={a.pause} onChange={(v) => set({ pause: v })} label={X.pause} />
+        </>
+      )
+      break
+    }
+    case "bentoGrid": {
+      const a = normalizeBento(node.attrs)
+      body = (
+        <AboutField label={X.cols}>
+          <AboutSel value={String(a.cols)} onChange={(v) => set({ cols: Number(v) })} options={BENTO_COLS.map((c) => [String(c), String(c)] as const)} />
+        </AboutField>
+      )
+      break
+    }
+    case "bentoCell": {
+      const a = normalizeBentoCell(node.attrs)
+      const parentPos = editor.state.doc.resolve(pos).before()
+      const parent = editor.state.doc.resolve(pos).parent
+      const lookLabel = { card: X.card, plain: X.plain, brand: X.brand }
+      body = (
+        <>
+          <AboutField label={X.cols}>
+            <AboutSel value={String(a.c)} onChange={(v) => set({ c: Number(v) })} options={[1, 2, 3].map((c) => [String(c), String(c)] as const)} />
+          </AboutField>
+          <AboutField label={X.rows}>
+            <AboutSel value={String(a.r)} onChange={(v) => set({ r: Number(v) })} options={[1, 2].map((c) => [String(c), String(c)] as const)} />
+          </AboutField>
+          <AboutField label={X.look}>
+            <AboutSel value={a.look} onChange={(v) => set({ look: v })} options={BENTO_LOOKS.map((v) => [v, lookLabel[v]] as const)} />
+          </AboutField>
+          {parent.type.name === "bentoGrid" ? (
+            <AboutField label={`${X.parent} ${X.cols}`}>
+              <AboutSel
+                value={String(normalizeBento(parent.attrs).cols)}
+                onChange={(v) =>
+                  editor.view.dispatch(editor.view.state.tr.setNodeMarkup(parentPos, undefined, { ...parent.attrs, cols: Number(v) }))
+                }
+                options={BENTO_COLS.map((c) => [String(c), String(c)] as const)}
+              />
+            </AboutField>
+          ) : null}
+        </>
+      )
+      break
+    }
+    case "contactBlock": {
+      const C = NS.richPage.blocks.contact
+      const raw = node.attrs as Record<string, unknown>
+      const hours = (raw.hours ?? {}) as Record<string, string>
+      const text = (k: string) => String(raw[k] ?? "")
+      body = (
+        <div className="flex w-full min-w-[min(88vw,40rem)] flex-col gap-1">
+          <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+            <AboutField label={C.address}>
+              <AboutTxt value={text("address")} onChange={(v) => set({ address: v })} />
+            </AboutField>
+            <AboutField label={C.phone}>
+              <AboutTxt value={text("phone")} onChange={(v) => set({ phone: v })} placeholder="+964 750 000 0000" />
+            </AboutField>
+            <AboutField label={C.email}>
+              <AboutTxt value={text("email")} onChange={(v) => set({ email: v })} placeholder="name@example.org" />
+            </AboutField>
+            <AboutField label={C.wa}>
+              <AboutTxt value={text("wa")} onChange={(v) => set({ wa: v })} placeholder="9647500000000" />
+            </AboutField>
+            <AboutField label={C.waText}>
+              <AboutTxt value={text("waText")} onChange={(v) => set({ waText: v })} />
+            </AboutField>
+          </div>
+          <p className="text-muted-foreground text-[11px]">
+            {C.hours} — {C.hoursHint}
+          </p>
+          <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
+            {DAYS.map((d) => (
+              <label key={d} className="flex items-center gap-1 text-[11px]">
+                <span className="text-muted-foreground w-16 shrink-0 truncate">{C.days[d]}</span>
+                <AboutTxt
+                  value={hours[d] ?? ""}
+                  onChange={(v) => set({ hours: { ...hours, [d]: v } })}
+                  placeholder="09:00-17:00"
+                  className={cn("w-24", (hours[d] ?? "") !== "" && normalizeHours(hours[d]) === "" && "border-destructive")}
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+      )
+      break
+    }
+    case "beforeAfter": {
+      const B = NS.richPage.blocks.beforeAfter
+      const raw = node.attrs as Record<string, unknown>
+      const text = (k: string) => String(raw[k] ?? "")
+      body = (
+        <div className="grid w-full min-w-[min(88vw,38rem)] grid-cols-1 gap-1 sm:grid-cols-2">
+          <AboutField label={B.before}>
+            <AboutPick label={B.pick} onClick={() => onPickMedia?.((url) => set({ before: url }))} />
+            <AboutTxt value={text("before")} onChange={(v) => set({ before: v })} placeholder="https://…" />
+          </AboutField>
+          <AboutField label={B.after}>
+            <AboutPick label={B.pick} onClick={() => onPickMedia?.((url) => set({ after: url }))} />
+            <AboutTxt value={text("after")} onChange={(v) => set({ after: v })} placeholder="https://…" />
+          </AboutField>
+          <AboutField label={B.altBefore}>
+            <AboutTxt value={text("altBefore")} onChange={(v) => set({ altBefore: v })} />
+          </AboutField>
+          <AboutField label={B.altAfter}>
+            <AboutTxt value={text("altAfter")} onChange={(v) => set({ altAfter: v })} />
+          </AboutField>
+          <AboutField label={B.pos}>
+            <input
+              type="range"
+              min={10}
+              max={90}
+              value={Number(raw.pos ?? 50)}
+              onChange={(e) => set({ pos: Number(e.target.value) })}
+              className="w-40 accent-current"
+              aria-label={B.pos}
+            />
+          </AboutField>
+        </div>
+      )
+      break
+    }
+    case "audioBlock":
+    case "pdfBlock": {
+      const M = NS.richPage.blocks.media
+      const raw = node.attrs as Record<string, unknown>
+      const isPdf = name === "pdfBlock"
+      body = (
+        <>
+          <AboutField label={M.src}>
+            <MediaUpload
+              accept={isPdf ? "application/pdf" : "audio/*"}
+              label={M.upload}
+              busyLabel={M.uploading}
+              failedLabel={M.uploadFailed}
+              upload={onUploadFile}
+              onDone={(url) => set({ src: url })}
+            />
+            <AboutTxt value={String(raw.src ?? "")} onChange={(v) => set({ src: v })} placeholder="https://…" className="w-56" />
+          </AboutField>
+          <AboutField label={M.title}>
+            <AboutTxt value={String(raw.title ?? "")} onChange={(v) => set({ title: v })} className="w-44" />
+          </AboutField>
+          {isPdf ? (
+            <AboutField label={M.height}>
+              <AboutNum value={Number(raw.vh ?? 70)} min={30} max={100} onChange={(v) => set({ vh: v })} />
+            </AboutField>
+          ) : null}
+        </>
+      )
+      break
+    }
+    case "contactForm": {
+      const C = NS.richPage.blocks.cform
+      body = (
+        <>
+          <AboutField label={C.title}>
+            <AboutTxt value={String(node.attrs.title ?? "")} onChange={(v) => set({ title: v })} className="w-60" />
+          </AboutField>
+          <span className="text-muted-foreground w-full text-[10px]">{C.hint}</span>
+        </>
+      )
+      break
+    }
+    case "footnote": {
+      const F = NS.richPage.blocks.footnote
+      body = (
+        <>
+          <AboutField label={F.text}>
+            <AboutTxt value={String(node.attrs.text ?? "")} onChange={(v) => set({ text: v })} placeholder={F.textPh} className="w-72" />
+          </AboutField>
+          <span className="text-muted-foreground w-full text-[10px]">{F.hint}</span>
+        </>
+      )
+      break
+    }
+    case "qrBlock": {
+      const Q = NS.richPage.blocks.qr
+      const a = normalizeQr(node.attrs)
+      const raw = node.attrs as Record<string, unknown>
+      const kindLabel = { page: Q.page, whatsapp: Q.whatsapp, url: Q.url }
+      const sizeLabel = { s: Q.s, m: Q.m, l: Q.l }
+      body = (
+        <>
+          <AboutField label={Q.kind}>
+            <AboutSel value={a.kind} onChange={(v) => set({ kind: v })} options={QR_KINDS.map((k) => [k, kindLabel[k]] as const)} />
+          </AboutField>
+          {a.kind !== "page" ? (
+            <AboutField label={Q.value}>
+              <AboutTxt value={String(raw.value ?? "")} onChange={(v) => set({ value: v })} placeholder={Q.valuePh} className="w-56" />
+            </AboutField>
+          ) : null}
+          <AboutField label={Q.size}>
+            <AboutSel value={a.size} onChange={(v) => set({ size: v })} options={QR_SIZES.map((k) => [k, sizeLabel[k]] as const)} />
+          </AboutField>
+          <AboutField label={Q.label}>
+            <AboutTxt value={String(raw.label ?? "")} onChange={(v) => set({ label: v })} className="w-40" />
+          </AboutField>
+        </>
+      )
+      break
+    }
+    case "tabsBlock": {
+      const a = normalizeTabs(node.attrs)
+      const lookLabel = { line: X.line, pills: X.pills }
+      body = (
+        <AboutField label={X.look}>
+          <AboutSel value={a.look} onChange={(v) => set({ look: v })} options={TAB_LOOKS.map((v) => [v, lookLabel[v]] as const)} />
+        </AboutField>
+      )
+      break
+    }
     case "socialItem": {
       const a = normalizeSocialItem(node.attrs)
       body = (
@@ -1547,7 +1963,7 @@ function AboutBlockToolbarBody({
   }
 
   return (
-    <div className={cn(barClass, "max-w-[min(94vw,52rem)]")} dir="rtl" data-rc-toolbar="about-block">
+    <div className={cn(barClass, "max-w-[min(94vw,52rem)]")} dir={UI_DIR} data-rc-toolbar="about-block">
       <div className={rowClass}>{body}</div>
       <div className={rowClass}>
         <Btn label={S.blocks.remove} onClick={remove}>
@@ -1629,6 +2045,76 @@ function AboutCheck({
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       {label}
     </label>
+  )
+}
+
+/** Upload button for the audio / PDF blocks: the file goes through the shared upload service. */
+function MediaUpload({
+  accept,
+  label,
+  busyLabel,
+  failedLabel,
+  upload,
+  onDone,
+}: {
+  accept: string
+  label: string
+  busyLabel: string
+  failedLabel: string
+  upload?: (file: File) => Promise<string>
+  onDone: (url: string) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        accept={accept}
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0]
+          e.target.value = ""
+          if (!file || !upload) return
+          setBusy(true)
+          setFailed(false)
+          upload(file)
+            .then(onDone)
+            .catch(() => setFailed(true))
+            .finally(() => setBusy(false))
+        }}
+      />
+      <Btn wide label={label} disabled={busy || !upload} onClick={() => input.current?.click()}>
+        {busy ? busyLabel : label}
+      </Btn>
+      {failed ? <span className="text-destructive text-[11px]">{failedLabel}</span> : null}
+    </>
+  )
+}
+
+function AboutNum({
+  value,
+  min,
+  max,
+  onChange,
+}: {
+  value: number
+  min: number
+  max: number
+  onChange: (v: number) => void
+}) {
+  return (
+    <input
+      type="number"
+      dir="ltr"
+      min={min}
+      max={max}
+      className={cn(inputClass, "h-7 w-16")}
+      value={value}
+      onChange={(e) => onChange(Math.min(max, Math.max(min, Math.round(Number(e.target.value) || 0))))}
+    />
   )
 }
 

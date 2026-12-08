@@ -7,22 +7,29 @@ import {
   Plugin,
   PluginKey,
   Selection,
+  TextSelection,
   type EditorState,
   type Transaction,
 } from "@tiptap/pm/state"
-import type { EditorView, NodeView } from "@tiptap/pm/view"
+import type { EditorView, NodeView, ViewMutationRecord } from "@tiptap/pm/view"
 
 import { NS } from "@/components/about/about-strings"
 import { confirmDelete } from "@/components/about/rich-page/delete"
+import { applySectionPreset, presetOf, SECTION_PRESETS } from "@/lib/rich-page-section-presets"
 import {
   currentDevice,
+  freeActivePlugin,
   freeItemContext,
   FreeItemView,
   measureFreeFit,
+  tidyFloatedCards,
   nudgeFreeItem,
 } from "@/components/about/rich-page/free-items"
+import { beginFloatDrag, floatCard, insertFloatingTextBoxAt } from "@/components/about/rich-page/float"
+import { dropFiles, isMediaFile } from "@/components/about/rich-page/file-drop"
 import { ColumnsView, SectionInserts, SpacerView } from "@/components/about/rich-page/layout-blocks"
 import { cleanPastedHtml } from "@/components/about/rich-page/paste"
+import { textToolExtensions } from "@/components/about/rich-page/text-extensions"
 import {
   Card,
   cardGroupWrapperAttrs,
@@ -53,6 +60,9 @@ import {
   SECTION_HIDES,
   SECTION_KINDS,
   SECTION_PADS,
+  DIVIDER_POSITIONS,
+  SECTION_DIVIDERS,
+  SECTION_MARGIN,
   SECTION_WIDTHS,
   sectionWrapperAttrs,
   ANIM_KINDS,
@@ -65,11 +75,30 @@ import {
   type AnimKind,
   type SectionAttrs,
   type SectionBg,
+  type SectionDivider,
   type SectionHide,
   type SectionKind,
   type SectionPad,
   type SectionWidth,
 } from "@/lib/rich-page/schema"
+import { AudioBlock, BeforeAfter, ContactBlock, ContactFormBlock, PdfBlock, QrBlock, ReadMore, Snippet } from "@/lib/rich-page/extras"
+import { onSnippetsChange, snippetText } from "@/components/about/rich-page/snippet-store"
+import {
+  audioDataAttrs,
+  beforeAfterDataAttrs,
+  contactDataAttrs,
+  contactFormDataAttrs,
+  expandExtras,
+  normalizeAudio,
+  normalizeBeforeAfter,
+  normalizeContact,
+  normalizeContactForm,
+  normalizePdf,
+  normalizeQr,
+  pdfDataAttrs,
+  qrDataAttrs,
+} from "@/lib/rich-page/extras-render"
+import { siteOrigin } from "@/lib/site-origin"
 
 const S = NS.richPage
 
@@ -84,6 +113,8 @@ export type RichPageEditorHooks = {
   pickCardImage: (pos: number) => void
   /** Ask the designer for any stored image URL (media library / upload). */
   pickMedia: (cb: (url: string) => void) => void
+  /** Upload any file (a section's background video …); resolves with its URL. */
+  uploadFile: (file: File) => Promise<string>
   openLinkDialog: () => void
 }
 
@@ -101,7 +132,17 @@ export function createRichPageEditorExtensions(hooks: RichPageEditorHooks): AnyE
       ext.name !== "table" &&
       ext.name !== "spacer" &&
       ext.name !== "columns" &&
-      ext.name !== "freeItem",
+      ext.name !== "buttonGroup" &&
+      ext.name !== "pageButton" &&
+      ext.name !== "freeItem" &&
+      ext.name !== "readMore" &&
+      ext.name !== "contactBlock" &&
+      ext.name !== "qrBlock" &&
+      ext.name !== "beforeAfter" &&
+      ext.name !== "audioBlock" &&
+      ext.name !== "pdfBlock" &&
+      ext.name !== "contactForm" &&
+      ext.name !== "snippet",
   )
   return [
     ...base,
@@ -115,6 +156,46 @@ export function createRichPageEditorExtensions(hooks: RichPageEditorHooks): AnyE
       addNodeView() {
         return ({ node, view, getPos }) =>
           new CardView(node, view, getPos as () => number | undefined, hooks)
+      },
+    }),
+    ReadMore.extend({
+      addNodeView() {
+        return ({ node }) => new ReadMoreView(node)
+      },
+    }),
+    ContactBlock.extend({
+      addNodeView() {
+        return ({ node, view }) => new DrawnExtraView(node, view, "contact")
+      },
+    }),
+    QrBlock.extend({
+      addNodeView() {
+        return ({ node, view }) => new DrawnExtraView(node, view, "qr")
+      },
+    }),
+    BeforeAfter.extend({
+      addNodeView() {
+        return ({ node, view }) => new DrawnExtraView(node, view, "ba")
+      },
+    }),
+    AudioBlock.extend({
+      addNodeView() {
+        return ({ node, view }) => new DrawnExtraView(node, view, "audio")
+      },
+    }),
+    PdfBlock.extend({
+      addNodeView() {
+        return ({ node, view }) => new DrawnExtraView(node, view, "pdf")
+      },
+    }),
+    Snippet.extend({
+      addNodeView() {
+        return ({ node, view }) => new SnippetView(node, view)
+      },
+    }),
+    ContactFormBlock.extend({
+      addNodeView() {
+        return ({ node, view }) => new DrawnExtraView(node, view, "cform")
       },
     }),
     VideoEmbed.extend({
@@ -158,6 +239,7 @@ export function createRichPageEditorExtensions(hooks: RichPageEditorHooks): AnyE
       },
     }),
     FreeLayoutKeys,
+    SelectWithinKeys,
     FreeFit,
     SectionInserts,
     Placeholder.configure({
@@ -166,28 +248,80 @@ export function createRichPageEditorExtensions(hooks: RichPageEditorHooks): AnyE
       placeholder: ({ editor, node, pos }) => {
         if (node.type.name === "cardTitle") return S.cards.titlePlaceholder
         if (node.type.name === "cardText") return S.cards.textPlaceholder
-        if (editor.state.doc.resolve(pos).parent.type.name === "column") return S.layout.columnPlaceholder
+        const parent = editor.state.doc.resolve(pos).parent.type.name
+        if (parent === "column") return S.layout.columnPlaceholder
+        // A fresh text box says where to type (editor-only: the hint is a decoration, never saved).
+        if (parent === "textBox" && node.type.name === "paragraph") return S.designer.placeholder
         return editor.isEmpty ? S.designer.placeholder : ""
       },
     }),
     RichPageBehaviour.configure({ hooks }),
     ConfirmBlockDelete,
+    ...textToolExtensions(NS.richPage.crumbs.names),
   ]
 }
+
+// ============================================================
+// Select all — inside the box you are working in
+// ============================================================
+
+/** The blocks that hold a text of their own: Ctrl/Cmd+A inside one selects that text first. */
+const SELECT_WITHIN = new Set(["textBox", "card", "freeItem"])
+
+/**
+ * Ctrl/Cmd+A while the caret is in a text box, a card or a floating item selects that block's own
+ * text, like a text frame in a design tool; pressed again when all of it is already selected, it
+ * widens to the enclosing block, and finally to the whole page. Null = nothing narrower than the
+ * page applies (the ordinary select-all runs).
+ */
+export function selectWithinTr(state: EditorState): Transaction | null {
+  const { selection, doc } = state
+  if (selection instanceof NodeSelection) return null
+  const { $from, $to } = selection
+  for (let d = $from.sharedDepth($to.pos); d > 0; d--) {
+    if (!SELECT_WITHIN.has($from.node(d).type.name)) continue
+    const next = TextSelection.between(doc.resolve($from.start(d)), doc.resolve($from.end(d)))
+    if (next.eq(selection) || next.empty) continue
+    return state.tr.setSelection(next)
+  }
+  return null
+}
+
+const SelectWithinKeys = Extension.create({
+  name: "selectWithinKeys",
+  // Before the editor's own select-all.
+  priority: 1000,
+
+  addKeyboardShortcuts() {
+    return {
+      "Mod-a": ({ editor }) => {
+        const tr = selectWithinTr(editor.state)
+        if (!tr) return false
+        editor.view.dispatch(tr.scrollIntoView())
+        return true
+      },
+    }
+  },
+})
 
 // ============================================================
 // Free layout — arrow-key nudge, Ctrl/Cmd+D duplicate, auto-fit
 // ============================================================
 
-/** Arrow keys move a selected free item 1px (Shift = 10px). */
+/**
+ * Arrow keys move a floating item 1px (Shift = 10px) — when the item itself is selected (click its
+ * move handle), or with Alt held while typing inside it. A plain arrow inside a text box moves the
+ * caret through the text, as it should: it used to push the whole box around instead.
+ */
 const FreeLayoutKeys = Extension.create({
   name: "freeLayoutKeys",
 
   addKeyboardShortcuts() {
-    const nudge = (dx: number, dy: number) =>
+    const nudge = (dx: number, dy: number, needsAlt = false) =>
       ({ editor }: { editor: Editor }) => {
         const ctx = freeItemContext(editor.state)
         if (!ctx) return false
+        if (!needsAlt && !(editor.state.selection instanceof NodeSelection)) return false
         const a = normalizeFreeItemAttrs(ctx.node.attrs)
         if (a.lock) return true
         const dev = currentDevice(editor.view.dom)
@@ -203,6 +337,14 @@ const FreeLayoutKeys = Extension.create({
       "Shift-ArrowRight": nudge(10, 0),
       "Shift-ArrowUp": nudge(0, -10),
       "Shift-ArrowDown": nudge(0, 10),
+      "Alt-ArrowLeft": nudge(-1, 0, true),
+      "Alt-ArrowRight": nudge(1, 0, true),
+      "Alt-ArrowUp": nudge(0, -1, true),
+      "Alt-ArrowDown": nudge(0, 1, true),
+      "Alt-Shift-ArrowLeft": nudge(-10, 0, true),
+      "Alt-Shift-ArrowRight": nudge(10, 0, true),
+      "Alt-Shift-ArrowUp": nudge(0, -10, true),
+      "Alt-Shift-ArrowDown": nudge(0, 10, true),
       "Mod-d": ({ editor }) => {
         const ctx = freeItemContext(editor.state)
         if (!ctx) return false
@@ -226,6 +368,7 @@ const FreeFit = Extension.create({
   addProseMirrorPlugins() {
     let scheduled = false
     return [
+      freeActivePlugin(),
       new Plugin({
         key: new PluginKey("richPageFreeFit"),
         view: (view) => ({
@@ -234,7 +377,9 @@ const FreeFit = Extension.create({
             scheduled = true
             requestAnimationFrame(() => {
               scheduled = false
-              if (!view.isDestroyed && view.dom.isConnected) measureFreeFit(view)
+              if (view.isDestroyed || !view.dom.isConnected) return
+              // A tidied card dispatches; that change brings this plugin back for the fit.
+              if (!tidyFloatedCards(view)) measureFreeFit(view)
             })
           },
           destroy: () => {
@@ -330,8 +475,20 @@ class CardView implements NodeView {
     handle.setAttribute("aria-label", S.cards.drag)
     handle.innerHTML =
       '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="3" r="1.4"/><circle cx="11" cy="3" r="1.4"/><circle cx="5" cy="8" r="1.4"/><circle cx="11" cy="8" r="1.4"/><circle cx="5" cy="13" r="1.4"/><circle cx="11" cy="13" r="1.4"/></svg>'
-    handle.addEventListener("pointerdown", (e) => this.startReorder(e))
-    this.chrome.appendChild(handle)
+    handle.addEventListener("pointerdown", (e) => {
+      // Alt = take the card out of its row and carry it anywhere on the page.
+      if (e.altKey) this.startFloat(e)
+      else this.startReorder(e)
+    })
+    const floatGrip = document.createElement("button")
+    floatGrip.type = "button"
+    floatGrip.className = "rc-card-handle rc-card-float"
+    floatGrip.title = NS.richPage.float.grip
+    floatGrip.setAttribute("aria-label", NS.richPage.float.grip)
+    floatGrip.innerHTML =
+      '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v13M1.5 8h13M8 1.5 6 3.5M8 1.5l2 2M8 14.5l-2-2M8 14.5l2-2M1.5 8l2-2M1.5 8l2 2M14.5 8l-2-2M14.5 8l-2 2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
+    floatGrip.addEventListener("pointerdown", (e) => this.startFloat(e))
+    this.chrome.append(floatGrip, handle)
 
     this.dom.append(this.badge, this.media, this.iconEl, this.contentDOM, this.btnEl, this.chrome, this.linkBadge)
     this.render()
@@ -411,6 +568,15 @@ class CardView implements NodeView {
   }
 
   /** Pointer drag on the handle — reorders cards inside the group (mouse + touch). */
+  /** Float this card out of its group and keep dragging it. */
+  private startFloat(e: PointerEvent) {
+    e.preventDefault()
+    e.stopPropagation()
+    const pos = this.getPos()
+    if (pos == null) return
+    beginFloatDrag(this.view, floatCard(this.view, pos), e)
+  }
+
   private startReorder(e: PointerEvent) {
     e.preventDefault()
     e.stopPropagation()
@@ -423,6 +589,8 @@ class CardView implements NodeView {
     let to = from
     let marked: HTMLElement | null = null
     this.dom.classList.add("rc-card-dragging")
+    // The floating bars would cover the row being rearranged: they step aside until the card is dropped.
+    document.documentElement.classList.add("rc-item-dragging")
 
     const clear = () => {
       marked?.classList.remove("rc-drop-before", "rc-drop-after")
@@ -451,6 +619,7 @@ class CardView implements NodeView {
       window.removeEventListener("pointercancel", up)
       clear()
       this.dom.classList.remove("rc-card-dragging")
+      document.documentElement.classList.remove("rc-item-dragging")
       const pos = this.getPos()
       if (pos == null || to === from) return
       const $pos = this.view.state.doc.resolve(pos)
@@ -704,27 +873,6 @@ const RichPageBehaviour = Extension.create<{ hooks: RichPageEditorHooks | null }
 
   addProseMirrorPlugins() {
     const hooks = this.options.hooks
-    const insertFiles = (view: EditorView, files: File[], at: number | null) => {
-      const images = files.filter((f) => f.type.startsWith("image/"))
-      if (!images.length || !hooks) return false
-      void (async () => {
-        for (const file of images) {
-          const res = await hooks.uploadImage(file)
-          const attrs = normalizeImageAttrs({
-            src: res.src,
-            naturalWidth: res.width,
-            naturalHeight: res.height,
-          })
-          const node = view.state.schema.nodes.pageImage.create(attrs)
-          const pos = at != null && acceptsImage(view.state, at) ? at : view.state.selection.from
-          const tr = view.state.tr.insert(pos, node)
-          view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, pos)).scrollIntoView())
-        }
-      })().catch(() => {
-        /* the designer's uploadImage shows the error toast */
-      })
-      return true
-    }
     return [
       new Plugin({
         key: behaviourKey,
@@ -780,21 +928,28 @@ const RichPageBehaviour = Extension.create<{ hooks: RichPageEditorHooks | null }
             event.preventDefault()
             return true
           },
-          handlePaste: (view, event) => {
-            const files = Array.from(event.clipboardData?.files ?? [])
-            if (!files.length) return false
-            const handled = insertFiles(view, files, null)
-            if (handled) event.preventDefault()
-            return handled
+          // Double-click empty space in a free section: a text box appears right there.
+          handleDoubleClick: (view, _pos, event) => {
+            const target = event.target as HTMLElement | null
+            if (!target?.classList.contains("rc-sec-body") || target.parentElement?.getAttribute("data-kind") !== "free") return false
+            event.preventDefault()
+            return insertFloatingTextBoxAt(view, { left: event.clientX, top: event.clientY })
           },
+          handlePaste: (view, event) => {
+            const files = Array.from(event.clipboardData?.files ?? []).filter(isMediaFile)
+            if (!files.length) return false
+            dropFiles(view, files, null)
+            event.preventDefault()
+            return true
+          },
+          // Pictures and videos from the desktop: any number, uploaded together, placed under the pointer.
           handleDrop: (view, event, _slice, moved) => {
             if (moved) return false
             const files = Array.from(event.dataTransfer?.files ?? [])
             if (!files.length) return false
-            const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? null
-            const handled = insertFiles(view, files, at)
-            if (handled) event.preventDefault()
-            return handled
+            dropFiles(view, files, { clientX: event.clientX, clientY: event.clientY, alt: event.altKey })
+            event.preventDefault()
+            return true
           },
         },
       }),
@@ -1255,6 +1410,157 @@ class PageButtonView implements NodeView {
 }
 
 // ============================================================
+// Read more — always open while editing (a closed <details> hides the body)
+// ============================================================
+
+class ReadMoreView implements NodeView {
+  dom: HTMLDetailsElement
+  contentDOM: HTMLElement
+
+  constructor(node: PMNode) {
+    this.dom = document.createElement("details")
+    this.dom.className = "rc-more"
+    this.dom.open = true
+    this.contentDOM = this.dom
+    // Clicking the summary would close it and hide what is being edited.
+    this.dom.addEventListener("toggle", () => {
+      if (!this.dom.open) this.dom.open = true
+    })
+    this.sync(node)
+  }
+
+  private sync(node: PMNode) {
+    if (node.attrs.open === true) this.dom.setAttribute("data-open", "true")
+    else this.dom.removeAttribute("data-open")
+  }
+
+  update(node: PMNode) {
+    if (node.type.name !== "readMore") return false
+    this.sync(node)
+    return true
+  }
+
+  ignoreMutation(m: ViewMutationRecord) {
+    return m.type === "attributes"
+  }
+}
+
+// ============================================================
+// Snippet — shows the page's current text for this language; redraws when it changes
+// ============================================================
+
+class SnippetView implements NodeView {
+  dom: HTMLElement
+  private off: () => void
+
+  constructor(
+    private node: PMNode,
+    private view: EditorView,
+  ) {
+    this.dom = document.createElement("span")
+    this.dom.contentEditable = "false"
+    this.draw()
+    this.off = onSnippetsChange(() => this.draw())
+  }
+
+  private draw() {
+    const lang = this.view.dom.getAttribute("lang") === "ku" ? "ku" : "ckb"
+    const id = String(this.node.attrs.id ?? "")
+    const text = snippetText(lang, id)
+    this.dom.className = "rc-snip"
+    this.dom.setAttribute("data-id", id)
+    this.dom.textContent = text || `‹${id}›`
+    this.dom.toggleAttribute("data-rc-missing", !text)
+  }
+
+  update(node: PMNode) {
+    if (node.type !== this.node.type) return false
+    this.node = node
+    this.draw()
+    return true
+  }
+
+  destroy() {
+    this.off()
+  }
+
+  ignoreMutation() {
+    return true
+  }
+}
+
+// ============================================================
+// Contact block / QR code — drawn from their data, exactly as the page draws them
+// ============================================================
+
+type DrawnKind = "contact" | "qr" | "ba" | "audio" | "pdf" | "cform"
+
+/** The stored placeholder attributes of a node, validated — and the hint an empty one shows. */
+function drawnAttrs(kind: DrawnKind, attrs: Record<string, unknown>): { data: Record<string, string>; hint: string } {
+  const B = NS.richPage.blocks
+  switch (kind) {
+    case "contact":
+      return { data: contactDataAttrs(normalizeContact(attrs)), hint: B.contact.empty }
+    case "qr":
+      return { data: qrDataAttrs(normalizeQr(attrs)), hint: B.qr.empty }
+    case "ba":
+      return { data: beforeAfterDataAttrs(normalizeBeforeAfter(attrs)), hint: B.beforeAfter.empty }
+    case "audio":
+      return { data: audioDataAttrs(normalizeAudio(attrs)), hint: B.media.emptyAudio }
+    case "pdf":
+      return { data: pdfDataAttrs(normalizePdf(attrs)), hint: B.media.emptyPdf }
+    case "cform":
+      return { data: contactFormDataAttrs(normalizeContactForm(attrs)), hint: B.cform.empty }
+  }
+}
+
+class DrawnExtraView implements NodeView {
+  dom: HTMLElement
+
+  constructor(
+    private node: PMNode,
+    private view: EditorView,
+    private kind: DrawnKind,
+  ) {
+    this.dom = document.createElement("div")
+    this.draw()
+  }
+
+  private draw() {
+    const lang = this.view.dom.getAttribute("lang") === "ku" ? "ku" : "ckb"
+    const { data: attrs, hint } = drawnAttrs(this.kind, this.node.attrs as Record<string, unknown>)
+    // Draw on a throw-away element (never move the live one out of the editor),
+    // then copy the result across.
+    const probe = document.createElement("div")
+    for (const [k, v] of Object.entries(attrs)) probe.setAttribute(k, v)
+    const holder = document.createElement("div")
+    holder.append(probe)
+    expandExtras(holder, { lang, pageUrl: `${siteOrigin()}/${lang}/about` })
+
+    const selected = this.dom.classList.contains("ProseMirror-selectednode")
+    for (const name of this.dom.getAttributeNames()) this.dom.removeAttribute(name)
+    // Attributes after drawing (the drawing may add a style custom property).
+    for (const name of probe.getAttributeNames()) this.dom.setAttribute(name, probe.getAttribute(name) ?? "")
+    // Editor only: the hint an empty block shows (never serialized).
+    this.dom.setAttribute("data-rc-empty", hint)
+    this.dom.contentEditable = "false"
+    if (selected) this.dom.classList.add("ProseMirror-selectednode")
+    this.dom.innerHTML = probe.innerHTML
+  }
+
+  update(node: PMNode) {
+    if (node.type !== this.node.type) return false
+    this.node = node
+    this.draw()
+    return true
+  }
+
+  ignoreMutation() {
+    return true
+  }
+}
+
+// ============================================================
 // Section node view — the same <section class="rc-sec"> + a chrome bar
 // ============================================================
 
@@ -1265,6 +1571,14 @@ const WIDTH_LABEL: Record<SectionWidth, string> = {
   reading: SEC_S.widthReading,
   wide: SEC_S.widthWide,
   full: SEC_S.widthFull,
+  custom: SEC_S.widthCustom,
+}
+const DIVIDER_LABEL: Record<SectionDivider, string> = {
+  none: SEC_S.dividerNone,
+  wave: SEC_S.dividerWave,
+  curve: SEC_S.dividerCurve,
+  slant: SEC_S.dividerSlant,
+  triangle: SEC_S.dividerTriangle,
 }
 const BG_LABEL: Record<SectionBg, string> = {
   none: SEC_S.bgNone,
@@ -1338,6 +1652,40 @@ const ICONS = {
   grip: '<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="7" cy="5" r="1.4"/><circle cx="13" cy="5" r="1.4"/><circle cx="7" cy="10" r="1.4"/><circle cx="13" cy="10" r="1.4"/><circle cx="7" cy="15" r="1.4"/><circle cx="13" cy="15" r="1.4"/></svg>',
 }
 
+/** A copy of the section at `pos`, right after it (one undo step). */
+export function duplicateSection(view: EditorView, pos: number) {
+  const tops = topSections(view)
+  const index = tops.findIndex((t) => t.pos === pos)
+  if (index < 0) return
+  const sections = tops.map((t) => t.node)
+  sections.splice(index + 1, 0, sections[index].copy(sections[index].content))
+  replaceTopSections(view, sections, index + 1)
+}
+
+/** Deletes the section at `pos` after confirming; the page always keeps at least one section. */
+export function deleteSection(view: EditorView, pos: number) {
+  confirmDelete(view, SEC_S.deleteConfirm, () => {
+    const tops = topSections(view)
+    const index = tops.findIndex((t) => t.pos === pos)
+    if (index < 0) return
+    const sections = tops.map((t) => t.node)
+    sections.splice(index, 1)
+    if (!sections.length) {
+      sections.push(
+        view.state.schema.nodes.pageSection.create({ ...DEFAULT_SECTION_ATTRS }, view.state.schema.nodes.paragraph.create()),
+      )
+    }
+    replaceTopSections(view, sections, Math.min(index, sections.length - 1))
+  })
+}
+
+/** Opens the settings panel of the section at `pos` (its own gear button). */
+export function openSectionSettings(view: EditorView, pos: number) {
+  const dom = view.nodeDOM(pos)
+  if (!(dom instanceof HTMLElement)) return
+  dom.querySelector<HTMLButtonElement>(':scope > .rc-sec-chrome .rc-sec-btn[data-act="settings"]')?.click()
+}
+
 class SectionView implements NodeView {
   dom: HTMLElement
   contentDOM: HTMLElement
@@ -1346,6 +1694,8 @@ class SectionView implements NodeView {
   private label!: HTMLElement
   private hideButton!: HTMLButtonElement
   private addItemButton!: HTMLButtonElement
+  /** Always visible: "Section 3 · Text" at the section's top-start corner (never stored). */
+  private tag!: HTMLElement
 
   constructor(
     private node: PMNode,
@@ -1391,6 +1741,8 @@ class SectionView implements NodeView {
     grip.addEventListener("pointerdown", (e) => this.startDrag(e))
     this.hideButton = this.chromeButton(ICONS.eyeOff, SEC_S.hideAll, () => this.toggleHideAll())
     this.addItemButton = this.chromeButton(ICONS.plus, SEC_S.addItem, () => this.addFreeItem())
+    const settings = this.chromeButton(ICONS.gear, SEC_S.settings, () => this.toggleSettings())
+    settings.setAttribute("data-act", "settings")
     bar.append(
       this.addItemButton,
       grip,
@@ -1400,14 +1752,17 @@ class SectionView implements NodeView {
       this.chromeButton(ICONS.dup, SEC_S.duplicate, () => this.duplicate()),
       this.chromeButton(ICONS.plus, SEC_S.addBelow, () => this.addBelow()),
       this.hideButton,
-      this.chromeButton(ICONS.gear, SEC_S.settings, () => this.toggleSettings()),
+      settings,
       this.chromeButton(ICONS.trash, SEC_S.deleteSec, () => this.remove()),
     )
     this.settings = document.createElement("div")
     this.settings.className = "rc-sec-settings"
     this.settings.hidden = true
     this.buildSettings()
-    this.chrome.append(bar, this.settings)
+    this.tag = document.createElement("span")
+    this.tag.className = "rc-sec-tag"
+    this.tag.setAttribute("data-word", SEC_S.label)
+    this.chrome.append(this.tag, bar, this.settings)
   }
 
   /** "+ item" on a free section: a fresh box appended to the section body. */
@@ -1416,7 +1771,7 @@ class SectionView implements NodeView {
     if (pos == null) return
     const schema = this.view.state.schema
     const count = this.node.childCount
-    const box = { x: 4 + (count * 8) % 60, y: 4 + (count * 12) % 60, w: 40, r: 0, z: count + 1 }
+    const box = { x: 4 + (count * 8) % 60, y: 4 + (count * 12) % 60, w: 40, r: 0, z: count + 1, h: 0 }
     const item = schema.nodes.freeItem.create(
       { ...DEFAULT_FREE_ITEM, d: freeBoxToString(box) },
       [schema.nodes.paragraph.create()],
@@ -1508,6 +1863,101 @@ class SectionView implements NodeView {
     return wrap
   }
 
+  /** A slider with its value (px heights etc.). */
+  private rangeField(
+    label: string,
+    get: () => number,
+    set: (v: number) => void,
+    min: number,
+    max: number,
+    step: number,
+  ): HTMLElement {
+    const wrap = document.createElement("label")
+    wrap.className = "rc-sec-field"
+    const span = document.createElement("span")
+    span.textContent = label
+    const range = document.createElement("input")
+    range.type = "range"
+    range.min = String(min)
+    range.max = String(max)
+    range.step = String(step)
+    range.value = String(get())
+    range.addEventListener("change", () => set(Number(range.value)))
+    wrap.append(span, range)
+    return wrap
+  }
+
+  /** Background video: a URL field (https or an upload path) plus an upload button. */
+  private videoField(get: () => string, set: (v: string | null) => void): HTMLElement {
+    const wrap = document.createElement("div")
+    wrap.className = "rc-sec-field rc-sec-video"
+    const label = document.createElement("span")
+    label.textContent = SEC_S.bgVideo
+    const row = document.createElement("div")
+    row.className = "rc-sec-video-row"
+    const input = document.createElement("input")
+    input.type = "text"
+    input.dir = "ltr"
+    input.placeholder = "https://… .mp4 / .webm"
+    input.value = get()
+    input.addEventListener("change", () => set(input.value.trim() || null))
+    const file = document.createElement("input")
+    file.type = "file"
+    file.accept = "video/mp4,video/webm"
+    file.hidden = true
+    file.addEventListener("change", () => {
+      const f = file.files?.[0]
+      file.value = ""
+      if (!f) return
+      void this.hooks.uploadFile(f).then(
+        (url) => set(url),
+        () => {
+          // The designer already showed the error toast.
+        },
+      )
+    })
+    const upload = document.createElement("button")
+    upload.type = "button"
+    upload.textContent = SEC_S.bgVideoUpload
+    upload.addEventListener("click", (e) => {
+      e.preventDefault()
+      file.click()
+    })
+    row.append(input, upload, file)
+    const hint = document.createElement("small")
+    hint.textContent = SEC_S.bgVideoHint
+    wrap.append(label, row, hint)
+    return wrap
+  }
+
+  private checkField(label: string, get: () => boolean, set: (v: boolean) => void): HTMLElement {
+    const wrap = document.createElement("label")
+    wrap.className = "rc-sec-field"
+    const cb = document.createElement("input")
+    cb.type = "checkbox"
+    cb.checked = get()
+    cb.addEventListener("change", () => set(cb.checked))
+    wrap.append(cb, ` ${label}`)
+    return wrap
+  }
+
+  /** Page margin in % of the page width (Word-style; the ruler edits the same values). */
+  private marginField(label: string, get: () => number, set: (v: number) => void): HTMLElement {
+    const wrap = document.createElement("label")
+    wrap.className = "rc-sec-field"
+    const span = document.createElement("span")
+    span.textContent = label
+    const input = document.createElement("input")
+    input.type = "number"
+    input.min = String(SECTION_MARGIN.min)
+    input.max = String(SECTION_MARGIN.max)
+    input.step = "0.5"
+    input.value = String(get())
+    input.addEventListener("change", () => set(Number(input.value)))
+    wrap.append(span, input)
+    return wrap
+  }
+
   /** Fractional seconds field (animation duration / delay). */
   private secondsField(
     label: string,
@@ -1547,10 +1997,43 @@ class SectionView implements NodeView {
       )
     }
 
+    // One-click styles first: background + spacing + edge together.
+    const presets = document.createElement("div")
+    presets.className = "rc-sec-presets"
+    presets.setAttribute("role", "radiogroup")
+    presets.setAttribute("aria-label", SEC_S.style)
+    const current = presetOf(a())
+    for (const preset of SECTION_PRESETS) {
+      const b = document.createElement("button")
+      b.type = "button"
+      b.className = "rc-sec-preset"
+      b.setAttribute("role", "radio")
+      b.setAttribute("aria-checked", String(current === preset.id))
+      b.title = SEC_S.presets[preset.id]
+      const swatch = document.createElement("i")
+      swatch.style.background = preset.swatch
+      b.append(swatch, SEC_S.presets[preset.id])
+      b.addEventListener("click", (e) => {
+        e.preventDefault()
+        patch(applySectionPreset(a(), preset.id))
+      })
+      presets.append(b)
+    }
+    const presetsTitle = document.createElement("div")
+    presetsTitle.className = "rc-sec-presets-title"
+    presetsTitle.textContent = SEC_S.style
+    S.append(presetsTitle, presets)
+
     const grid = document.createElement("div")
     grid.className = "rc-sec-settings-grid"
     grid.append(
       this.select(SEC_S.width, SECTION_WIDTHS, WIDTH_LABEL, () => a().width, (v) => patch({ width: v })),
+      ...(a().width === "custom"
+        ? [
+            this.marginField(SEC_S.marginStart, () => a().marginStart, (v) => patch({ marginStart: v })),
+            this.marginField(SEC_S.marginEnd, () => a().marginEnd, (v) => patch({ marginEnd: v })),
+          ]
+        : []),
       this.select(SEC_S.padTop, SECTION_PADS, PAD_LABEL, () => a().padTop, (v) => patch({ padTop: v })),
       this.select(SEC_S.padBot, SECTION_PADS, PAD_LABEL, () => a().padBot, (v) => patch({ padBot: v })),
       this.select(SEC_S.bg, SECTION_BGS, BG_LABEL, () => a().bg, (v) => patch({ bg: v })),
@@ -1578,6 +2061,8 @@ class SectionView implements NodeView {
         this.hooks.pickMedia((url) => patch({ bgImage: url }))
       })
       grid.append(pick)
+      grid.append(this.videoField(() => a().bgVideo ?? "", (v) => patch({ bgVideo: v })))
+      grid.append(this.checkField(SEC_S.bgParallax, () => a().bgParallax, (v) => patch({ bgParallax: v })))
       const opacity = document.createElement("label")
       opacity.className = "rc-sec-field"
       const os = document.createElement("span")
@@ -1592,11 +2077,31 @@ class SectionView implements NodeView {
       grid.append(opacity)
     }
 
+    // Shape divider on the bottom / top edge (§16.4).
+    grid.append(this.select(SEC_S.divider, SECTION_DIVIDERS, DIVIDER_LABEL, () => a().divider, (v) => patch({ divider: v })))
+    if (a().divider !== "none") {
+      grid.append(
+        this.select(
+          SEC_S.dividerPos,
+          DIVIDER_POSITIONS,
+          { bottom: SEC_S.dividerBottom, top: SEC_S.dividerTop },
+          () => a().dividerPos,
+          (v) => patch({ dividerPos: v }),
+        ),
+        this.colorField(SEC_S.dividerColor, () => a().dividerColor, (v) => patch({ dividerColor: v })),
+        this.rangeField(SEC_S.dividerHeight, () => a().dividerH, (v) => patch({ dividerH: v }), 24, 200, 4),
+        this.checkField(SEC_S.dividerFlip, () => a().dividerFlip, (v) => patch({ dividerFlip: v })),
+      )
+    }
+
     grid.append(
       this.numberField(SEC_S.minH, () => a().minH, (v) => patch({ minH: v })),
       this.textField(SEC_S.anchor, () => a().anchor, (v) => patch({ anchor: v }), {
         dir: "ltr",
         placeholder: "name",
+      }),
+      this.textField(NS.richPage.note.title, () => a().note, (v) => patch({ note: v }), {
+        maxlength: "500",
       }),
     )
 
@@ -1755,10 +2260,8 @@ class SectionView implements NodeView {
   }
 
   private duplicate() {
-    const { index, sections } = this.myIndex()
-    if (index < 0) return
-    sections.splice(index + 1, 0, sections[index].copy(sections[index].content))
-    replaceTopSections(this.view, sections, index + 1)
+    const pos = this.getPos()
+    if (pos != null) duplicateSection(this.view, pos)
   }
 
   private addBelow() {
@@ -1776,20 +2279,8 @@ class SectionView implements NodeView {
   }
 
   private remove() {
-    confirmDelete(this.view, SEC_S.deleteConfirm, () => {
-      const { index, sections } = this.myIndex()
-      if (index < 0) return
-      sections.splice(index, 1)
-      if (!sections.length) {
-        sections.push(
-          this.view.state.schema.nodes.pageSection.create(
-            { ...DEFAULT_SECTION_ATTRS },
-            this.view.state.schema.nodes.paragraph.create(),
-          ),
-        )
-      }
-      replaceTopSections(this.view, sections, Math.min(index, sections.length - 1))
-    })
+    const pos = this.getPos()
+    if (pos != null) deleteSection(this.view, pos)
   }
 
   // ── Render ──────────────────────────────────────────────────────────────
@@ -1801,6 +2292,13 @@ class SectionView implements NodeView {
     for (const k of [
       "data-kind",
       "data-width",
+      "data-ms",
+      "data-me",
+      "data-divider",
+      "data-divider-pos",
+      "data-divider-h",
+      "data-divider-flip",
+      "data-divider-color",
       "data-pad-top",
       "data-pad-bot",
       "data-bg",
@@ -1810,7 +2308,11 @@ class SectionView implements NodeView {
       "data-bg-overlay",
       "data-bg-opacity",
       "data-min-h",
+      "data-free-ar",
+      "data-free-art",
+      "data-free-arm",
       "data-hide",
+      "data-note",
       "data-rc-hidden-note",
       "style",
       "id",
@@ -1821,6 +2323,7 @@ class SectionView implements NodeView {
       if (k !== "class") this.dom.setAttribute(k, v)
     }
     this.label.textContent = a.anchor ? `${SEC_S.label} · #${a.anchor}` : SEC_S.label
+    this.tag.textContent = ` · ${a.kind === "free" ? SEC_S.kindFree : SEC_S.kindText}${a.anchor ? ` · #${a.anchor}` : ""}`
     this.label.title = a.hide.length
       ? `${SEC_S.hiddenBadge}: ${a.hide.map((h) => HIDE_LABEL[h]).join(", ")}`
       : ""

@@ -1,3 +1,5 @@
+import type { TextStyles } from "@/lib/rich-page/formats"
+
 export type Language = "CKB" | "KMR"
 
 export type AboutContentDto = {
@@ -104,12 +106,16 @@ export type AboutRichVersionSummary = {
 export type AboutRichVersionDetail = AboutRichVersionSummary & {
   richBodyCkb: string | null
   richBodyKmr: string | null
+  /** Text styles of that version (spec §4.5); null = the page's own design. */
+  settings?: TextStyles | null
 }
 
 /** The designer's draft (admin only). Visitors see it only once published. */
 export type AboutRichDraft = {
   richBodyCkb: string
   richBodyKmr: string
+  /** The page's text styles — saved, versioned and published with the documents. */
+  settings: TextStyles
   /** Every write must name the revision it started from (409 otherwise). */
   revision: number
   updatedAt: string | null
@@ -121,15 +127,39 @@ export type AboutRichDraft = {
   unpublishedChanges: boolean
   /** The version the request wrote, if any. */
   versionId: number | null
+  /** Scheduled publishing (§16.8): the instant the draft goes live (ISO, UTC), or null. */
+  scheduledAt: string | null
+  scheduledBy: string | null
+  /** Secret preview link: active, when it expires (ISO, UTC) and who made it. */
+  previewActive: boolean
+  previewExpiresAt: string | null
+  previewBy: string | null
 }
+
+/** The designer's editing lock (§16.8). */
+export type AboutEditLock = {
+  /** Somebody holds a fresh lock. */
+  held: boolean
+  /** It is this window's. */
+  mine: boolean
+  holder: string | null
+  since: string | null
+}
+
+/** A new secret preview link — the token is shown once. */
+export type AboutPreviewLink = { token: string; expiresAt: string; createdBy: string | null }
 
 export type AboutRichDraftSave = {
   /** Omitted = keep that language's stored draft. */
   richBodyCkb?: string
   richBodyKmr?: string
+  /** Omitted = keep the stored text styles. */
+  settings?: TextStyles
   baseRevision: number
   /** "Save draft": always leaves a version. */
   checkpoint?: boolean
   /** After a conflict: replace the newer draft (it is kept as a version). */
   overwrite?: boolean
+  /** This window's editing-lock session — refused while another admin holds the lock. */
+  lockSession?: string
 }

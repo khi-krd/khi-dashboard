@@ -199,10 +199,14 @@ function useRichDraftAction<V>(id: number, fn: (v: V) => Promise<AboutRichDraft>
 }
 
 export const usePublishAboutRichDraft = (id: number) =>
-  useRichDraftAction(id, (baseRevision: number) => publishAboutRichDraft(id, baseRevision))
+  useRichDraftAction(id, (v: { baseRevision: number; lockSession?: string }) =>
+    publishAboutRichDraft(id, v.baseRevision, v.lockSession),
+  )
 
 export const useDiscardAboutRichDraft = (id: number) =>
-  useRichDraftAction(id, (baseRevision: number) => discardAboutRichDraft(id, baseRevision))
+  useRichDraftAction(id, (v: { baseRevision: number; lockSession?: string }) =>
+    discardAboutRichDraft(id, v.baseRevision, v.lockSession),
+  )
 
 export const useUnpublishAboutRich = (id: number) =>
   useRichDraftAction(id, () => unpublishAboutRich(id))

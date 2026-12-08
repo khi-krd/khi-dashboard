@@ -5,6 +5,8 @@ import {
   normalizeAboutTeamMember,
   normalizeAboutDto,
   normalizeAboutPage,
+  normalizeAboutEditLock,
+  normalizeAboutPreviewLink,
   normalizeAboutRichDraft,
   unwrapApiData,
 } from "@/lib/about-normalize"
@@ -12,6 +14,8 @@ import type {
   AboutDto,
   AboutPage,
   AboutPartnerDto,
+  AboutEditLock,
+  AboutPreviewLink,
   AboutRichDraft,
   AboutRichDraftSave,
   AboutRichVersionDetail,
@@ -147,8 +151,9 @@ export async function saveAboutRichDraft(
 export async function publishAboutRichDraft(
   id: number,
   baseRevision: number,
+  lockSession?: string,
 ): Promise<AboutRichDraft> {
-  const { data } = await api.post<unknown>(`${BASE}/${id}/rich-draft/publish`, { baseRevision })
+  const { data } = await api.post<unknown>(`${BASE}/${id}/rich-draft/publish`, { baseRevision, lockSession })
   return normalizeAboutRichDraft(unwrapApiData(data))
 }
 
@@ -156,9 +161,44 @@ export async function publishAboutRichDraft(
 export async function discardAboutRichDraft(
   id: number,
   baseRevision: number,
+  lockSession?: string,
 ): Promise<AboutRichDraft> {
-  const { data } = await api.post<unknown>(`${BASE}/${id}/rich-draft/discard`, { baseRevision })
+  const { data } = await api.post<unknown>(`${BASE}/${id}/rich-draft/discard`, { baseRevision, lockSession })
   return normalizeAboutRichDraft(unwrapApiData(data))
+}
+
+// ── Scheduled publishing, secret preview link, editing lock (§16.8) ──────────
+
+/** Publish the stored draft at `at` (ISO instant); `null` cancels the schedule. */
+export async function scheduleAboutRich(id: number, at: string | null): Promise<AboutRichDraft> {
+  const { data } = await api.put<unknown>(`${BASE}/${id}/rich-schedule`, { at })
+  return normalizeAboutRichDraft(unwrapApiData(data))
+}
+
+/** A new secret link for the draft; any earlier one stops working. The token is returned once. */
+export async function createAboutPreviewLink(id: number, hours: number): Promise<AboutPreviewLink> {
+  const { data } = await api.post<unknown>(`${BASE}/${id}/rich-preview`, { hours })
+  return normalizeAboutPreviewLink(unwrapApiData(data))
+}
+
+export async function cancelAboutPreviewLink(id: number): Promise<AboutRichDraft> {
+  const { data } = await api.delete<unknown>(`${BASE}/${id}/rich-preview`)
+  return normalizeAboutRichDraft(unwrapApiData(data))
+}
+
+/** Take the editing lock; refused (mine = false) while another admin holds it unless `takeover`. */
+export async function acquireAboutLock(id: number, session: string, takeover = false): Promise<AboutEditLock> {
+  const { data } = await api.post<unknown>(`${BASE}/${id}/rich-lock`, { session, takeover })
+  return normalizeAboutEditLock(unwrapApiData(data))
+}
+
+export async function heartbeatAboutLock(id: number, session: string): Promise<AboutEditLock> {
+  const { data } = await api.put<unknown>(`${BASE}/${id}/rich-lock`, { session })
+  return normalizeAboutEditLock(unwrapApiData(data))
+}
+
+export async function releaseAboutLock(id: number, session: string): Promise<void> {
+  await api.post(`${BASE}/${id}/rich-lock/release`, { session })
 }
 
 export async function unpublishAboutRich(id: number): Promise<AboutRichDraft> {

@@ -13,6 +13,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { isSafeHref } from "@/lib/rich-page/schema"
+import { UI_DIR } from "@/components/about/rich-page/ui-lang"
 
 const S = NS.richPage.links
 
@@ -64,7 +65,7 @@ export function LinksPanel({ editor }: { editor: Editor }) {
       >
         <LinkIcon className="size-4" />
       </PopoverTrigger>
-      <PopoverContent dir="rtl" align="end" className="w-72 p-2">
+      <PopoverContent dir={UI_DIR} align="end" className="w-72 p-2">
         {issues.length === 0 ? (
           <p className="text-muted-foreground px-1 py-2 text-center text-xs">{S.ok}</p>
         ) : (

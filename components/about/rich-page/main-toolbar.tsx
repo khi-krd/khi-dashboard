@@ -3,7 +3,6 @@
 import { useState } from "react"
 import type { Editor } from "@tiptap/react"
 import {
-  ArrowsUpDownIcon,
   ArrowUturnLeftIcon,
   ArrowUturnRightIcon,
   Bars3BottomLeftIcon,
@@ -12,22 +11,44 @@ import {
   Bars4Icon,
   BoldIcon,
   ChatBubbleBottomCenterTextIcon,
-  CursorArrowRaysIcon,
-  FilmIcon,
+  ArrowsPointingInIcon,
+  ArrowsPointingOutIcon,
+  ListBulletIcon,
+  MagnifyingGlassIcon,
+  PencilSquareIcon,
+  QuestionMarkCircleIcon,
+  ShieldCheckIcon,
+  Squares2X2Icon,
+  StrikethroughIcon,
+  SwatchIcon,
   ItalicIcon,
   LinkIcon,
-  ListBulletIcon,
-  MinusIcon,
-  NumberedListIcon,
-  PhotoIcon,
-  RectangleGroupIcon,
   UnderlineIcon,
+  WrenchScrewdriverIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline"
 
 import { NS } from "@/components/about/about-strings"
 import { Btn, useEditorTick } from "@/components/about/rich-page/floating-toolbars"
-import { insertColumns, insertSpacer } from "@/components/about/rich-page/layout-blocks"
+import {
+  ctxOf,
+  FormatMenu,
+  ListMenu,
+  PainterButton,
+  ParagraphMenu,
+  TextMenu,
+} from "@/components/about/rich-page/text-toolbar"
+import { SpecialCharsMenu } from "@/components/about/rich-page/writing-tools"
+import { CheckerButtonLabel } from "@/components/about/rich-page/editor-aids"
+import { NoteButton } from "@/components/about/rich-page/block-note"
+import { SnippetButton } from "@/components/about/rich-page/snippets"
+import { InsertPanel } from "@/components/about/rich-page/insert-panel"
+import { SectionMenu } from "@/components/about/rich-page/section-menu"
+import { TemplatesMenu } from "@/components/about/rich-page/templates-menu"
+import { toolKinds, toolsLabel } from "@/components/about/rich-page/tools-dock"
+import type { Issue } from "@/lib/rich-page-checker"
+import { clearFormatting, setAlign, toggleSimpleMark } from "@/lib/rich-page-text-commands"
+import type { TextStyles } from "@/lib/rich-page/formats"
 import { RichTableMenu } from "@/components/about/rich-page/table-menu"
 import { Button } from "@/components/ui/button"
 import {
@@ -40,45 +61,84 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { isSafeHref, parseVideoUrl } from "@/lib/rich-page/schema"
+import { UI_DIR } from "@/components/about/rich-page/ui-lang"
 
 const S = NS.richPage
 
 const Sep = () => <span className="bg-border mx-1 h-5 w-px shrink-0" aria-hidden />
 
-const COLUMN_PRESETS = [
-  { id: "2", label: S.layout.cols2, widths: [50, 50] },
-  { id: "12", label: S.layout.cols12, widths: [33.3, 66.7] },
-  { id: "21", label: S.layout.cols21, widths: [66.7, 33.3] },
-  { id: "3", label: S.layout.cols3, widths: [33.3, 33.3, 33.4] },
-  { id: "4", label: S.layout.cols4, widths: [25, 25, 25, 25] },
-]
-
 export function MainToolbar({
   editor,
+  lang,
+  styles,
   onInsertImage,
   onOpenLink,
   onOpenVideo,
+  onSaveAsStyle,
+  onToggleStyles,
+  onStylesChange,
+  onToggleFind,
+  stylesOpen,
+  findOpen,
+  checker,
+  onToggleChecker,
+  checkerOpen,
+  onToggleOutline,
+  outlineOpen,
+  outlines,
+  onToggleOutlines,
+  onShortcuts,
+  focusMode,
+  onToggleFocus,
+  onPlaceTextBox,
+  placingTextBox,
+  toolsOpen,
+  onToggleTools,
 }: {
   editor: Editor
+  lang: "ckb" | "ku"
+  styles: TextStyles
   onInsertImage: () => void
   onOpenLink: () => void
   onOpenVideo: () => void
+  onSaveAsStyle: () => void
+  onToggleStyles: () => void
+  onStylesChange: (next: TextStyles) => void
+  onToggleFind: () => void
+  stylesOpen: boolean
+  findOpen: boolean
+  checker: readonly Issue[]
+  onToggleChecker: () => void
+  checkerOpen: boolean
+  onToggleOutline: () => void
+  outlineOpen: boolean
+  outlines: boolean
+  onToggleOutlines: () => void
+  onShortcuts: () => void
+  focusMode: boolean
+  onToggleFocus: () => void
+  /** Arm "place a text box": the next click (or dragged rectangle) on the page creates it there. */
+  onPlaceTextBox: () => void
+  placingTextBox: boolean
+  /** The docked tools row (Word's contextual tab) is open. */
+  toolsOpen: boolean
+  onToggleTools: () => void
 }) {
   useEditorTick(editor)
   const chain = () => editor.chain().focus()
-  const blockType = editor.isActive("heading", { level: 2 })
-    ? "h2"
-    : editor.isActive("heading", { level: 3 })
-      ? "h3"
-      : "p"
+  // The Tools button is named after what is selected (this toolbar re-renders on every transaction).
+  const kinds = toolKinds(editor.state)
+  const toolsName = toolsLabel(kinds)
+  const toolsAvailable = kinds.length > 0
   const inCards = editor.isActive("cardTitle") || editor.isActive("cardText")
+  const V = NS.richPage.view
 
   return (
     <div
       role="toolbar"
       aria-label={S.toolbar.label}
       className="bg-background flex flex-wrap items-center gap-0.5 border-b px-2 py-1.5"
-      dir="rtl"
+      dir={UI_DIR}
     >
       <Btn label={S.toolbar.undo} disabled={!editor.can().undo()} onClick={() => chain().undo().run()}>
         <ArrowUturnRightIcon className="size-4" />
@@ -87,23 +147,22 @@ export function MainToolbar({
         <ArrowUturnLeftIcon className="size-4" />
       </Btn>
       <Sep />
-      <select
-        aria-label={S.toolbar.blockType}
-        title={S.toolbar.blockType}
-        disabled={inCards}
-        value={blockType}
-        onChange={(e) => {
-          const v = e.target.value
-          if (v === "p") chain().setParagraph().run()
-          else chain().setHeading({ level: v === "h2" ? 2 : 3 }).run()
-        }}
-        className="border-input bg-background h-7 rounded-md border px-2 text-xs"
-      >
-        <option value="p">{S.toolbar.paragraph}</option>
-        <option value="h2">{S.toolbar.h2}</option>
-        <option value="h3">{S.toolbar.h3}</option>
-      </select>
+      <InsertPanel editor={editor} hooks={{ onInsertImage, onOpenVideo, onPlaceTextBox }} disabled={inCards} />
+      <Btn label={NS.richPage.float.addTextBoxTitle} pressed={placingTextBox} wide onClick={onPlaceTextBox}>
+        <PencilSquareIcon className="size-4" />
+        <span className="ms-1">{NS.richPage.float.addTextBox}</span>
+      </Btn>
+      <SectionMenu editor={editor} />
+      <TemplatesMenu editor={editor} styles={styles} onChange={onStylesChange} />
+      <Btn label={toolsName} pressed={toolsOpen} wide onClick={onToggleTools}>
+        <WrenchScrewdriverIcon className="size-4" />
+        <span className="ms-1">{toolsName}</span>
+        {toolsAvailable && !toolsOpen ? <span aria-hidden className="bg-primary ms-1.5 size-1.5 rounded-full" /> : null}
+      </Btn>
       <Sep />
+      <FormatMenu editor={editor} lang={lang} inCards={inCards} />
+      <TextMenu editor={editor} lang={lang} styles={styles} onSaveAsStyle={onSaveAsStyle} />
+      <PainterButton editor={editor} />
       <Btn label={S.toolbar.bold} pressed={editor.isActive("bold")} onClick={() => chain().toggleBold().run()}>
         <BoldIcon className="size-4" />
       </Btn>
@@ -113,114 +172,87 @@ export function MainToolbar({
       <Btn label={S.toolbar.underline} pressed={editor.isActive("underline")} disabled={inCards} onClick={() => chain().toggleUnderline().run()}>
         <UnderlineIcon className="size-4" />
       </Btn>
+      <Btn
+        label={NS.richPage.text.inline.strike}
+        pressed={editor.isActive("strike")}
+        disabled={inCards}
+        onClick={() => {
+          toggleSimpleMark(ctxOf(editor), "strike")
+          editor.view.focus()
+        }}
+      >
+        <StrikethroughIcon className="size-4" />
+      </Btn>
       <Btn label={S.toolbar.link} pressed={editor.isActive("link")} onClick={onOpenLink}>
         <LinkIcon className="size-4" />
       </Btn>
       <Sep />
-      <Btn label={S.toolbar.bulletList} pressed={editor.isActive("bulletList")} disabled={inCards} onClick={() => chain().toggleBulletList().run()}>
-        <ListBulletIcon className="size-4" />
-      </Btn>
-      <Btn label={S.toolbar.orderedList} pressed={editor.isActive("orderedList")} disabled={inCards} onClick={() => chain().toggleOrderedList().run()}>
-        <NumberedListIcon className="size-4" />
-      </Btn>
+      <ListMenu editor={editor} disabled={inCards} />
       <Btn label={S.toolbar.quote} pressed={editor.isActive("blockquote")} disabled={inCards} onClick={() => chain().toggleBlockquote().run()}>
         <ChatBubbleBottomCenterTextIcon className="size-4" />
       </Btn>
       <Sep />
-      <Btn label={S.toolbar.alignLeft} pressed={editor.isActive({ textAlign: "left" })} disabled={inCards} onClick={() => chain().setTextAlign("left").run()}>
-        <Bars3BottomLeftIcon className="size-4" />
-      </Btn>
-      <Btn label={S.toolbar.alignCenter} pressed={editor.isActive({ textAlign: "center" })} disabled={inCards} onClick={() => chain().setTextAlign("center").run()}>
-        <Bars3Icon className="size-4" />
-      </Btn>
-      <Btn label={S.toolbar.alignRight} pressed={editor.isActive({ textAlign: "right" })} disabled={inCards} onClick={() => chain().setTextAlign("right").run()}>
-        <Bars3BottomRightIcon className="size-4" />
-      </Btn>
-      <Btn label={S.toolbar.alignJustify} pressed={editor.isActive({ textAlign: "justify" })} disabled={inCards} onClick={() => chain().setTextAlign("justify").run()}>
-        <Bars4Icon className="size-4" />
-      </Btn>
+      {(
+        [
+          ["start", NS.richPage.text.paragraph.alignStart, lang === "ckb" ? Bars3BottomRightIcon : Bars3BottomLeftIcon],
+          ["center", NS.richPage.text.paragraph.alignCenter, Bars3Icon],
+          ["end", NS.richPage.text.paragraph.alignEnd, lang === "ckb" ? Bars3BottomLeftIcon : Bars3BottomRightIcon],
+          ["justify", NS.richPage.text.paragraph.alignJustify, Bars4Icon],
+        ] as const
+      ).map(([id, label, Icon]) => (
+        <Btn
+          key={id}
+          label={label}
+          pressed={editor.isActive({ textAlign: id }) || (id === "start" && editor.isActive({ textAlign: lang === "ckb" ? "right" : "left" }))}
+          disabled={inCards}
+          onClick={() => {
+            setAlign(ctxOf(editor), id)
+            editor.view.focus()
+          }}
+        >
+          <Icon className="size-4" />
+        </Btn>
+      ))}
+      <ParagraphMenu editor={editor} lang={lang} disabled={inCards} />
       <Sep />
-      <Btn label={S.toolbar.divider} disabled={inCards} onClick={() => chain().setHorizontalRule().run()}>
-        <MinusIcon className="size-4" />
-      </Btn>
-      <Btn wide label={S.toolbar.image} disabled={inCards} onClick={onInsertImage}>
-        <PhotoIcon className="size-4" />
-        <span className="ms-1">{S.toolbar.image}</span>
-      </Btn>
-      <Btn wide label={S.toolbar.video} disabled={inCards} onClick={onOpenVideo}>
-        <FilmIcon className="size-4" />
-        <span className="ms-1">{S.toolbar.videoShort}</span>
-      </Btn>
       <RichTableMenu editor={editor} />
-      <Btn wide label={S.buttons.insert} disabled={inCards} onClick={() => chain().insertButtonGroup().run()}>
-        <CursorArrowRaysIcon className="size-4" />
-        <span className="ms-1">{S.buttons.insert}</span>
-      </Btn>
-      <Btn wide label={S.toolbar.cards} disabled={inCards} onClick={() => chain().insertCardGroup().run()}>
-        <RectangleGroupIcon className="size-4" />
-        <span className="ms-1">{S.toolbar.cards}</span>
-      </Btn>
-      <Btn wide label={S.tbox.label} disabled={inCards} onClick={() => chain().insertTextBox().run()}>
-        <ChatBubbleBottomCenterTextIcon className="size-4" />
-        <span className="ms-1">{S.tbox.label}</span>
-      </Btn>
-      <select
-        aria-label={S.layout.insertColumns}
-        title={S.layout.insertColumns}
-        disabled={inCards}
-        value=""
-        onChange={(e) => {
-          const preset = COLUMN_PRESETS.find((p) => p.id === e.target.value)
-          if (preset) insertColumns(editor, preset.widths.length, preset.widths)
+      <SpecialCharsMenu editor={editor} />
+      <Btn
+        label={S.toolbar.clear}
+        onClick={() => {
+          clearFormatting(ctxOf(editor), true)
+          setAlign(ctxOf(editor), null)
+          editor.view.focus()
         }}
-        className="border-input bg-background h-7 rounded-md border px-2 text-xs"
       >
-        <option value="">{S.layout.columns}…</option>
-        {COLUMN_PRESETS.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.label}
-          </option>
-        ))}
-      </select>
-      <Btn wide label={S.layout.insertSpacer} disabled={inCards} onClick={() => insertSpacer(editor)}>
-        <ArrowsUpDownIcon className="size-4" />
-        <span className="ms-1">{S.layout.spacer}</span>
-      </Btn>
-      <select
-        aria-label={S.blocks.insert}
-        title={S.blocks.insert}
-        disabled={inCards}
-        value=""
-        onChange={(e) => {
-          const kind = e.target.value
-          if (kind) chain().insertAboutBlock(kind as never).run()
-        }}
-        className="border-input bg-background h-7 rounded-md border px-2 text-xs"
-      >
-        <option value="">{S.blocks.insert}</option>
-        {(
-          [
-            "timeline",
-            "stats",
-            "quote",
-            "faq",
-            "logos",
-            "gallery",
-            "map",
-            "social",
-            "icon",
-            "shape",
-            "toc",
-          ] as const
-        ).map((k) => (
-          <option key={k} value={k}>
-            {S.blocks.kinds[k]}
-          </option>
-        ))}
-      </select>
-      <Sep />
-      <Btn label={S.toolbar.clear} onClick={() => chain().unsetAllMarks().unsetTextAlign().run()}>
         <XMarkIcon className="size-4" />
+      </Btn>
+      <Sep />
+      <Btn label={NS.richPage.text.tools.find} pressed={findOpen} onClick={onToggleFind}>
+        <MagnifyingGlassIcon className="size-4" />
+      </Btn>
+      <Btn label={NS.richPage.text.styles.open} pressed={stylesOpen} wide onClick={onToggleStyles}>
+        <SwatchIcon className="size-4" />
+        <span className="ms-1">{NS.richPage.text.styles.open}</span>
+      </Btn>
+      <Btn label={NS.richPage.checker.title} pressed={checkerOpen} wide onClick={onToggleChecker}>
+        <ShieldCheckIcon className="size-4" />
+        <span className="ms-1">{NS.richPage.checker.open}</span>
+        <CheckerButtonLabel issues={checker} />
+      </Btn>
+      <SnippetButton editor={editor} snippets={styles.snippets ?? []} />
+      <NoteButton editor={editor} />
+      <Btn label={V.outlineTitle} pressed={outlineOpen} onClick={onToggleOutline}>
+        <ListBulletIcon className="size-4" />
+      </Btn>
+      <Btn label={V.outlines} pressed={outlines} onClick={onToggleOutlines}>
+        <Squares2X2Icon className="size-4" />
+      </Btn>
+      <Btn label={focusMode ? V.exitFocus : V.focus} pressed={focusMode} onClick={onToggleFocus}>
+        {focusMode ? <ArrowsPointingInIcon className="size-4" /> : <ArrowsPointingOutIcon className="size-4" />}
+      </Btn>
+      <Btn label={NS.richPage.shortcuts.open} onClick={onShortcuts}>
+        <QuestionMarkCircleIcon className="size-4" />
       </Btn>
     </div>
   )
@@ -241,7 +273,7 @@ export function LinkDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent dir="rtl" className="sm:max-w-md">
+      <DialogContent dir={UI_DIR} className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{S.toolbar.link}</DialogTitle>
         </DialogHeader>
@@ -453,7 +485,7 @@ export function VideoDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent dir="rtl" className="sm:max-w-md">
+      <DialogContent dir={UI_DIR} className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{S.video.title}</DialogTitle>
         </DialogHeader>
